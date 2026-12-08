@@ -35,6 +35,9 @@ use Throwable;
 
 class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
+	/** Name of the settings array in $config (site/config.php), e.g. for access tokens */
+	const configName = 'FieldtypeOembed';
+
 	const MysqlDatetimeFormat = 'Y-m-d H:i:s';
 	const refreshLog = 'oembed-refresh';
 	const defaultCacheTime = 8640000;
@@ -469,9 +472,9 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		// provider settings
 		$settings = [
-			'facebook:token' => (string) $this->facebookToken,
-			'instagram:token' => (string) $this->instagramToken,
-			'twitter:token' => (string) $this->twitterToken,
+			'facebook:token' => $this->getToken('facebookToken'),
+			'instagram:token' => $this->getToken('instagramToken'),
+			'twitter:token' => $this->getToken('twitterToken'),
 			'twitch:parent' => (string) ($this->twitchParent ?: $this->config->httpHost),
 		];
 		$settings = array_filter($settings, 'strlen');
@@ -493,6 +496,17 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		$this->embed = $embed;
 		return $this->embed;
+	}
+
+	/**
+	 * Access token from $config (site/config.php), not stored in the database:
+	 * `$config->FieldtypeOembed = ['facebookToken' => '…', 'instagramToken' => '…', 'twitterToken' => '…'];`
+	 * @param string $name facebookToken, instagramToken or twitterToken
+	 * @return string Empty string if not set
+	 */
+	public function getToken(string $name): string {
+		$settings = $this->wire()->config->get(self::configName);
+		return is_array($settings) && is_scalar($settings[$name] ?? null) ? trim((string) $settings[$name]) : '';
 	}
 
 	/**

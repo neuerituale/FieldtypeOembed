@@ -28,9 +28,6 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'refreshMax' => 50,
 
 			// providers
-			'facebookToken' => '',
-			'instagramToken' => '',
-			'twitterToken' => '',
 			'twitchParent' => '',
 			'customEndpoints' => '',
 			'oembedQueryParameters' => '',
@@ -77,25 +74,11 @@ class FieldtypeOembedConfig extends ModuleConfig
 		/** @var InputfieldFieldset $fieldset */
 		$fieldset = $inputfields->new('fieldset', 'fieldsetProviders', $this->_('Providers'));
 		$fieldset->add([
-			'type' => 'Text',
-			'name' => 'facebookToken',
-			'label' => $this->_('Facebook token'),
-			'description' => $this->_('Required for Facebook posts and videos (Meta app access token).'),
-			'columnWidth' => 34,
-		]);
-		$fieldset->add([
-			'type' => 'Text',
-			'name' => 'instagramToken',
-			'label' => $this->_('Instagram token'),
-			'description' => $this->_('Required for Instagram posts (Meta app access token).'),
-			'columnWidth' => 33,
-		]);
-		$fieldset->add([
-			'type' => 'Text',
-			'name' => 'twitterToken',
-			'label' => $this->_('X/Twitter token'),
-			'description' => $this->_('Optional, improves the data of X/Twitter posts.'),
-			'columnWidth' => 33,
+			'type' => 'Markup',
+			'name' => 'tokens',
+			'label' => $this->_('Access tokens'),
+			'description' => $this->_('Tokens are not stored in the database. Define them in /site/config.php:'),
+			'value' => $this->renderTokens(),
 		]);
 		$fieldset->add([
 			'type' => 'Text',
@@ -200,6 +183,34 @@ class FieldtypeOembedConfig extends ModuleConfig
 		}
 
 		return $inputfields;
+	}
+
+	/**
+	 * Status of the access tokens and config.php example
+	 * @return string
+	 */
+	protected function renderTokens(): string {
+
+		/** @var FieldtypeOembed $fieldtype */
+		$fieldtype = $this->modules->get('FieldtypeOembed');
+		$tokens = [
+			'facebookToken' => $this->_('Meta app access token, required for Facebook posts and videos'),
+			'instagramToken' => $this->_('Meta app access token, required for Instagram posts'),
+			'twitterToken' => $this->_('optional, improves the data of X/Twitter posts'),
+		];
+
+		$code = "\$config->" . FieldtypeOembed::configName . " = [\n";
+		foreach($tokens as $name => $label) $code .= "\t'$name' => '', // $label\n";
+		$code .= "];";
+
+		$status = [];
+		foreach(array_keys($tokens) as $name) {
+			$set = strlen($fieldtype->getToken($name)) > 0;
+			$status[] = "<i class='fa fa-fw fa-" . ($set ? 'check-circle' : 'circle-o') . "'></i> <code>$name</code> " .
+				($set ? $this->_('is set') : $this->_('is not set'));
+		}
+
+		return '<pre style="white-space: pre-wrap">' . $this->sanitizer->entities($code) . '</pre><p>' . implode('<br>', $status) . '</p>';
 	}
 
 	/**

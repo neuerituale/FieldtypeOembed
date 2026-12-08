@@ -49,7 +49,7 @@ Version 2.0 replaces the unmaintained [Essence](https://github.com/essence/essen
    - marks all stored oembed entries as expired, so LazyCron fetches them again with embed/embed
      (oldest first, limited by *Maximum pages per cron run*),
    - removes the Essence setting *Custom Providers*. Its old value is written to the `oembed-refresh` log.
-4. Check the [module settings](#module-settings): add tokens (e.g. Instagram), re-create custom providers as
+4. Check the [module settings](#module-settings): add [access tokens](#access-tokens) (e.g. Instagram) in `/site/config.php`, re-create custom providers as
    [custom oEmbed endpoints](#custom-oembed-endpoints) or [adapters](#hooks) and disabled providers as
    [blocked domains](#allowed-domains).
 5. Replace hooks on removed methods (see below).
@@ -104,9 +104,6 @@ Existing data keeps working until it is refreshed: the stored property names are
 |---|---|
 | Cron schedule | LazyCron interval for refreshing expired entries. |
 | Maximum pages per cron run | Expired entries are refreshed oldest first; `0` = unlimited (default `50`). |
-| Facebook token | Meta app access token, required for Facebook posts and videos. |
-| Instagram token | Meta app access token, required for Instagram posts. |
-| X/Twitter token | Optional, improves the data of X/Twitter posts. |
 | Twitch parent domain | Domain the Twitch player is embedded on (default: `$config->httpHost`). |
 | Custom oEmbed endpoints | JSON, see [below](#custom-oembed-endpoints). |
 | Additional oEmbed query parameters | JSON, added to every oEmbed request, e.g. `{"maxwidth": 800}`. |
@@ -115,7 +112,20 @@ Existing data keeps working until it is refreshed: the stored property names are
 | User agent | Custom user agent (default: embed/embed). |
 | Allow private networks | Requests to loopback/private IP ranges are blocked by default (SSRF protection). Enable only for intranet or development hosts. |
 
-The tokens are stored in the module configuration (database table `modules`) like any other module setting.
+### Access tokens
+
+Tokens are not stored in the database. Define them in `/site/config.php`:
+
+```php
+$config->FieldtypeOembed = [
+   'facebookToken' => '…',  // Meta app access token, required for Facebook posts and videos
+   'instagramToken' => '…', // Meta app access token, required for Instagram posts
+   'twitterToken' => '…',   // optional, improves the data of X/Twitter posts
+];
+```
+
+Omit the tokens you don't need. To keep them out of version control, read them from the environment, e.g.
+`'instagramToken' => getenv('OEMBED_INSTAGRAM_TOKEN')`. The module settings show which tokens are set.
 
 ### Included providers
 
@@ -409,7 +419,7 @@ Missing values are returned as `""`, `0` or `[]`.
 ### 2.0.0
 - embed/embed instead of Essence, PHP 8.2 required
 - No longer extends `FieldtypeURL`
-- New module settings (tokens, custom endpoints, query parameters, allowed domains, HTTP, refresh limit), list of included providers
+- Access tokens in `$config`; new module settings (custom endpoints, query parameters, allowed domains, HTTP, refresh limit), list of included providers
 - New properties `description`, `ratio`, `image`, `icon`, `favicon`, `keywords`, `publishedTime`, `language`, `license`
 - New hooks `getEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`
 - Fields changed to Oembed (e.g. from URL) are fetched by LazyCron
