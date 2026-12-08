@@ -26,11 +26,12 @@ use Exception;
  * @method Essence getEssence($configuration = [])
  * @method array arrayMapKeys(array $array, callable $callable, array $options = [])
  * @method array filterProps(array $out)
+ * @method string markupValue(Page $page, Field $field, $value = null, $property = '')
  *
  * @package ProcessWire
  */
 
-class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule {
+class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 	const MysqlDatetimeFormat = 'Y-m-d H:i:s';
 	const refreshLog = 'oembed-refresh';
@@ -86,6 +87,13 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 */
 	public function getDatabaseSchema(Field $field): array {
 		$schema = parent::getDatabaseSchema($field);
+
+		// URL column, identical to FieldtypeText/FieldtypeURL (fields created with 1.x keep working)
+		$len = $this->database->getMaxIndexLength();
+		$schema['data'] = 'text NOT NULL';
+		$schema['keys']['data_exact'] = "KEY `data_exact` (`data`($len))";
+		$schema['keys']['data'] = 'FULLTEXT KEY `data` (`data`)';
+
 		$schema['oembed'] = 'JSON';
 		$schema['expires'] = 'DATETIME DEFAULT NULL';
 		return $schema;
@@ -102,9 +110,8 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		/** @var InputfieldURL $inputfield */
 		$inputfield = $this->modules->get('InputfieldOembed');
-		$inputfield->set('noRelative', $field->get('noRelative'));
-		$inputfield->set('addRoot', $field->get('addRoot'));
-		$inputfield->set('cacheTime', $field->get('cacheTime'));
+		$inputfield->set('noRelative', 1); // only absolute URLs
+		$inputfield->set('addRoot', 0);
 
 		return $inputfield;
 	}
@@ -136,15 +143,52 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	}
 
 	/**
-	 * Sanitize value (URL string). Oembed objects are converted to their URL.
+	 * Sanitize value: absolute http(s) URL string. Oembed objects are converted to their URL.
 	 * @param Page $page
 	 * @param Field $field
 	 * @param string|Oembed $value
 	 * @return string
 	 */
-	public function sanitizeValue(Page $page, Field $field, $value) {
+	public function sanitizeValue(Page $page, Field $field, $value): string {
 		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
-		return parent::sanitizeValue($page, $field, $value);
+		if(!is_string($value) || !strlen(trim($value))) return '';
+		return $this->sanitizer->httpUrl(trim($value));
+	}
+
+	/**
+	 * Fieldtypes a field of this type can be changed to (keeps the URL in `data`)
+	 * @param Field $field
+	 * @return Fieldtypes
+	 */
+	public function ___getCompatibleFieldtypes(Field $field): Fieldtypes {
+		$fieldtypes = $this->wire(new Fieldtypes());
+		foreach(['FieldtypeURL', 'FieldtypeText', 'FieldtypeTextarea'] as $name) {
+			$fieldtype = $this->wire()->fieldtypes->get($name);
+			if($fieldtype) $fieldtypes->add($fieldtype);
+		}
+		return $fieldtypes;
+	}
+
+	/**
+	 * Markup for admin listings (e.g. Lister): linked title instead of the embed html
+	 * @param Page $page
+	 * @param Field $field
+	 * @param string|Oembed|null $value
+	 * @param string $property
+	 * @return string
+	 */
+	public function ___markupValue(Page $page, Field $field, $value = null, $property = ''): string {
+
+		if($value === null) $value = $page->getUnformatted($field->name);
+		$oembed = $value instanceof Oembed ? $value : null;
+		$url = $oembed ? (string) $oembed->get('url') : $this->sanitizeValue($page, $field, $value);
+		if(!$oembed) $oembed = $this->formatValue($page, $field, $url);
+
+		$e = function($str) { return $this->sanitizer->entities((string) $str); };
+		if(strlen($property)) return $e($oembed->get($property));
+		if(!strlen($url)) return '';
+
+		return "<a href='{$e($url)}'>" . $e($oembed->get('title') ?: $url) . "</a>";
 	}
 
 	/**
@@ -373,7 +417,12 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 */
 	public function getMatchQuery($query, $table, $subfield, $operator, $value) {
 
-		if($subfield === 'data') return parent::getMatchQuery($query, $table, $subfield, $operator, $value);
+		// URL (data column): same matching as text fields, incl. %=, *=, ~=
+		if($subfield === 'data' || $subfield === '') {
+			$fulltext = new DatabaseQuerySelectFulltext($query);
+			$fulltext->match($table, 'data', $operator, $value);
+			return $query;
+		}
 
 		$database = $this->database;
 		if(!$database->isOperator($operator, WireDatabasePDO::operatorTypeComparison)) {
@@ -424,7 +473,6 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	public function ___getConfigInputfields(Field $field): InputfieldWrapper {
 
 		// defaults
-		if(is_null($field->get('noRelative'))) $field->set('noRelative', 1);
 		if(is_null($field->get('cacheTime'))) $field->set('cacheTime', self::defaultCacheTime);
 
 		$inputfields = parent::___getConfigInputfields($field);
@@ -433,7 +481,6 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 		$f = $this->modules->get('InputfieldInteger');
 		$f->attr('name', 'cacheTime');
 		$f->label = $this->_('Cachetime');
-		$f->columnWidth = 33;
 		$f->description = sprintf(
 			$this->_('The number of seconds an API response should be cached for. The default cache time is %1$s (%2$s days). %3$s means no cache (not recommended).'),
 			'`' . self::defaultCacheTime . '`',
@@ -442,14 +489,7 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 		);
 		$f->value = $field->get('cacheTime');
 
-		// add before noRelative and hide noRelative field
-		$noRelative = $inputfields->get('noRelative');
-		if($noRelative) {
-			$inputfields->insertBefore($f, $noRelative);
-			$noRelative->collapsed = Inputfield::collapsedHidden;
-		} else {
-			$inputfields->add($f);
-		}
+		$inputfields->add($f);
 
 		return $inputfields;
 	}
