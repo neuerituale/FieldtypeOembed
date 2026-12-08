@@ -78,6 +78,7 @@ Existing data keeps working until it is refreshed: the stored property names are
   - The field settings of URL/text fields (relative URLs, add root, IDN, quotes, text formatters) are removed.
   - Only absolute http(s) URLs are accepted; other values are saved as empty.
   - The database schema is unchanged; selectors on the URL (`embed%=youtube`, `embed=…`) work as before.
+- **Default cache time is 60 days** (before: 100 days). Only affects fields without a saved cache time.
 
 ### Breaking changes in 1.2.0 (upgrading from 1.1.x)
 - **Empty fields return an empty `Oembed` object instead of `null`.**
@@ -204,7 +205,7 @@ Notes:
 
 ### LazyCron
 
-Entries expire after the cache time of the field (`Fields` > `embed` > `Details` > *Cache time*, default 100 days).
+Entries expire after the cache time of the field (`Fields` > `embed` > `Details` > *Cache time*, default 60 days).
 LazyCron refreshes expired entries in the interval of the module setting *Cron schedule*.
 
 LazyCron only runs when the site has visitors. To refresh manually instead, leave *Cron schedule* empty and call the
@@ -222,7 +223,7 @@ are refreshed when the page is saved.
 ### Field settings
 `Fields` > `embed` > `Details`
 
-- **Cache time**: number of seconds the data is cached (default `8640000` = 100 days, `0` = no cache, not recommended).
+- **Cache time**: number of seconds the data is cached (default `5184000` = 60 days, `0` = no cache, not recommended).
 
 `Fields` > `embed` > `Input`
 
