@@ -472,10 +472,10 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		// provider settings
 		$settings = [
-			'facebook:token' => $this->getToken('facebookToken'),
-			'instagram:token' => $this->getToken('instagramToken'),
-			'twitter:token' => $this->getToken('twitterToken'),
-			'twitch:parent' => (string) ($this->twitchParent ?: $this->config->httpHost),
+			'facebook:token' => $this->getConfigSetting('facebookToken'),
+			'instagram:token' => $this->getConfigSetting('instagramToken'),
+			'twitter:token' => $this->getConfigSetting('twitterToken'),
+			'twitch:parent' => $this->getConfigSetting('twitchParent') ?: (string) $this->config->httpHost,
 		];
 		$settings = array_filter($settings, 'strlen');
 
@@ -499,12 +499,12 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Access token from $config (site/config.php), not stored in the database:
-	 * `$config->FieldtypeOembed = ['facebookToken' => '…', 'instagramToken' => '…', 'twitterToken' => '…'];`
-	 * @param string $name facebookToken, instagramToken or twitterToken
+	 * Setting from $config (site/config.php), not stored in the database, e.g. access tokens or values per environment:
+	 * `$config->FieldtypeOembed = ['facebookToken' => '…', 'instagramToken' => '…', 'twitterToken' => '…', 'twitchParent' => '…'];`
+	 * @param string $name facebookToken, instagramToken, twitterToken or twitchParent
 	 * @return string Empty string if not set
 	 */
-	public function getToken(string $name): string {
+	public function getConfigSetting(string $name): string {
 		$settings = $this->wire()->config->get(self::configName);
 		return is_array($settings) && is_scalar($settings[$name] ?? null) ? trim((string) $settings[$name]) : '';
 	}

@@ -28,7 +28,6 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'refreshMax' => 50,
 
 			// providers
-			'twitchParent' => '',
 			'customEndpoints' => '',
 			'oembedQueryParameters' => '',
 
@@ -73,20 +72,6 @@ class FieldtypeOembedConfig extends ModuleConfig
 		// Providers
 		/** @var InputfieldFieldset $fieldset */
 		$fieldset = $inputfields->new('fieldset', 'fieldsetProviders', $this->_('Providers'));
-		$fieldset->add([
-			'type' => 'Markup',
-			'name' => 'tokens',
-			'label' => $this->_('Access tokens'),
-			'description' => $this->_('Tokens are not stored in the database. Define them in /site/config.php:'),
-			'value' => $this->renderTokens(),
-		]);
-		$fieldset->add([
-			'type' => 'Text',
-			'name' => 'twitchParent',
-			'label' => $this->_('Twitch parent domain'),
-			'description' => $this->_('Domain the Twitch player is embedded on.'),
-			'notes' => sprintf($this->_('Empty = %s'), $this->config->httpHost),
-		]);
 		$fieldset->add([
 			'type' => 'Textarea',
 			'name' => 'customEndpoints',
@@ -135,6 +120,18 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'rows' => 6,
 			'showIf' => 'domainMode!=all',
 			'columnWidth' => 66,
+		]);
+
+		// Settings from $config (site/config.php)
+		/** @var InputfieldFieldset $fieldset */
+		$fieldset = $inputfields->new('fieldset', 'fieldsetConfigSettings', $this->_('Access tokens and Twitch parent domain'));
+		$fieldset->collapsed = Inputfield::collapsedYes;
+		$fieldset->add([
+			'type' => 'Markup',
+			'name' => 'configSettings',
+			'label' => $this->_('Settings in /site/config.php'),
+			'description' => $this->_('These settings are not stored in the database, so they can differ per environment (e.g. development, staging, production). Define them in /site/config.php:'),
+			'value' => $this->renderConfigSettings(),
 		]);
 
 		// Known providers
@@ -186,28 +183,38 @@ class FieldtypeOembedConfig extends ModuleConfig
 	}
 
 	/**
-	 * Status of the access tokens and config.php example
+	 * config.php example and status of the settings from $config
 	 * @return string
 	 */
-	protected function renderTokens(): string {
+	protected function renderConfigSettings(): string {
 
 		/** @var FieldtypeOembed $fieldtype */
 		$fieldtype = $this->modules->get('FieldtypeOembed');
-		$tokens = [
+		$settings = [
 			'facebookToken' => $this->_('Meta app access token, required for Facebook posts and videos'),
 			'instagramToken' => $this->_('Meta app access token, required for Instagram posts'),
 			'twitterToken' => $this->_('optional, improves the data of X/Twitter posts'),
+			'twitchParent' => $this->_('domain the Twitch player is embedded on, default: current host'),
 		];
 
 		$code = "\$config->" . FieldtypeOembed::configName . " = [\n";
-		foreach($tokens as $name => $label) $code .= "\t'$name' => '', // $label\n";
+		foreach($settings as $name => $label) $code .= "\t'$name' => '', // $label\n";
 		$code .= "];";
 
 		$status = [];
-		foreach(array_keys($tokens) as $name) {
-			$set = strlen($fieldtype->getToken($name)) > 0;
-			$status[] = "<i class='fa fa-fw fa-" . ($set ? 'check-circle' : 'circle-o') . "'></i> <code>$name</code> " .
-				($set ? $this->_('is set') : $this->_('is not set'));
+		foreach(array_keys($settings) as $name) {
+			$value = $fieldtype->getConfigSetting($name);
+			$set = strlen($value) > 0;
+			$icon = "<i class='fa fa-fw fa-" . ($set ? 'check-circle' : 'circle-o') . "'></i>";
+			if($name === 'twitchParent') {
+				// not secret: show the value
+				$text = $set
+					? sprintf($this->_('is %s'), '<code>' . $this->sanitizer->entities($value) . '</code>')
+					: sprintf($this->_('is not set, the current host is used (now: %s). Set it to the production domain, the Twitch player only runs on this domain.'), '<code>' . $this->sanitizer->entities((string) $this->config->httpHost) . '</code>');
+			} else {
+				$text = $set ? $this->_('is set') : $this->_('is not set');
+			}
+			$status[] = "$icon <code>$name</code> $text";
 		}
 
 		return '<pre style="white-space: pre-wrap">' . $this->sanitizer->entities($code) . '</pre><p>' . implode('<br>', $status) . '</p>';
