@@ -39,6 +39,14 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	private ?Essence $essence = null;
 	protected string $installEssenceMsg = '';
 
+	/**
+	 * Oembed data of loaded/saved values: [fieldId => [url => data]]
+	 * Static and keyed by URL (not stored on the page), because custom fields of file/image fields
+	 * use a new placeholder page for every wakeupValue()/formatValue() call (issue #5).
+	 * @var array
+	 */
+	protected static array $oembedData = [];
+
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
@@ -150,9 +158,8 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		$url = (string) ($value['data'] ?? '');
 		$oembedData = json_decode((string) ($value['oembed'] ?? ''), true);
-		$expires = empty($value['expires']) ? 0 : (int) $this->datetime->date('ts', $value['expires']);
 
-		$this->setOembedCache($page, $field, $url, is_array($oembedData) ? $oembedData : [], $expires);
+		$this->setOembedData($field, $url, is_array($oembedData) ? $oembedData : []);
 
 		return $url;
 	}
@@ -177,21 +184,16 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 		}
 
 		// keep previous data if the fetch failed (e.g. provider temporarily unavailable) and the URL is unchanged
-		if(!count($oembedData)) {
-			$previous = $page->get('_oembedObj' . $field->name);
-			if(
-				$previous instanceof Oembed &&
-				!$previous->get('empty') &&
-				$page->get('_oembedUrl' . $field->name) === $value
-			) {
-				$oembedData = $previous->getArray();
-				unset($oembedData['empty']);
+		if(!count($oembedData) && strlen($value)) {
+			$previous = $this->getOembedData($field, $value);
+			if(is_array($previous) && count($previous)) {
+				$oembedData = $previous;
 				$this->log->save(self::refreshLog, "No oembed data for $value, keeping previous data");
 			}
 		}
 
 		$expires = count($oembedData) ? time() + $this->getCacheTime($field) : 0;
-		$this->setOembedCache($page, $field, $value, $oembedData, $expires);
+		$this->setOembedData($field, $value, $oembedData);
 
 		return [
 			'data' => $value,
@@ -211,11 +213,7 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		if($value instanceof Oembed) return $value;
 
-		// use cached object only if it belongs to the current URL
-		$oembed = $page->get('_oembedObj' . $field->name);
-		if($oembed instanceof Oembed && $page->get('_oembedUrl' . $field->name) === (string) $value) return $oembed;
-
-		return $this->newOembed($page, $field);
+		return $this->newOembed($page, $field, $this->getOembedData($field, (string) $value) ?? []);
 	}
 
 	/**
@@ -230,17 +228,24 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	}
 
 	/**
-	 * Store the Oembed object for the given URL on the page (used by formatValue)
-	 * @param Page $page
+	 * Remember the oembed data of a loaded or saved URL (used by formatValue and sleepValue)
 	 * @param Field $field
 	 * @param string $url
 	 * @param array $oembedData
-	 * @param int $expires timestamp, 0 = unknown
 	 */
-	protected function setOembedCache(Page $page, Field $field, string $url, array $oembedData, int $expires) {
-		$page->setQuietly('_oembedObj' . $field->name, $this->newOembed($page, $field, $oembedData));
-		$page->setQuietly('_oembedUrl' . $field->name, $url);
-		$page->setQuietly('_oembedExpires' . $field->name, $expires);
+	protected function setOembedData(Field $field, string $url, array $oembedData) {
+		if(!strlen($url)) return;
+		self::$oembedData[$field->id][$url] = $oembedData;
+	}
+
+	/**
+	 * Get the oembed data of a loaded or saved URL
+	 * @param Field $field
+	 * @param string $url
+	 * @return array|null null if the URL was not loaded or saved in this request
+	 */
+	protected function getOembedData(Field $field, string $url): ?array {
+		return self::$oembedData[$field->id][$url] ?? null;
 	}
 
 	/**

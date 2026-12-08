@@ -47,7 +47,8 @@ class InputfieldOembed extends InputfieldURL {
 			!empty($this->get('value')) &&
 			$this->hasPage instanceof Page
 		) {
-			$preview = $this->oembedPreview($this->hasPage->getFormatted($fieldtype->name));
+			// format the inputfield value directly: custom fields of file/image fields use a placeholder page (issue #5)
+			$preview = $this->oembedPreview($fieldtype->type->formatValue($this->hasPage, $fieldtype, (string) $this->get('value')));
 			if($preview) {
 				$this->appendMarkup($preview);
 			}

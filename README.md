@@ -34,6 +34,13 @@ adds some processwire magic. It is inspired by Ryan's example module FieldtypeEv
   of expiring immediately.
 - **Admin preview is escaped.** Values from the provider are HTML-escaped in the field preview.
 - **Removed constant** `FieldtypeOembed::installEssenceMsg`.
+- **Removed page helper properties** `_oembedObj<fieldname>`, `_oembedUrl<fieldname>` and `_oembedExpires<fieldname>`.
+  Use the formatted field value instead.
+
+### Fixed in 1.2.0
+- Oembed fields now work as [custom fields of file/image fields](https://processwire.com/blog/posts/pw-3.0.142/#custom-fields-for-files-images)
+  (formatted value and admin preview were empty, [#5](https://github.com/neuerituale/FieldtypeOembed/issues/5)).
+- No PHP 8.4 deprecation notice in `InputfieldOembed::___oembedPreview()` ([#9](https://github.com/neuerituale/FieldtypeOembed/issues/9)).
 
 ## Install
 
@@ -298,4 +305,3 @@ myfield {
 ```
 ## Todos
 - Remove extend urlfield!
-- remove _oembed helper construct (dirty)
