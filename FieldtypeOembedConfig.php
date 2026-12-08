@@ -65,6 +65,7 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'name' => 'refreshMax',
 			'label' => $this->_('Maximum pages per cron run'),
 			'description' => $this->_('Expired entries are refreshed oldest first. `0` = unlimited.'),
+			'size' => 0, // full width
 			'min' => 0,
 			'columnWidth' => 50,
 		]);
@@ -152,6 +153,7 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'type' => 'Integer',
 			'name' => 'timeout',
 			'label' => $this->_('Timeout (seconds)'),
+			'size' => 0, // full width
 			'min' => 1,
 			'columnWidth' => 34,
 		]);
