@@ -707,10 +707,11 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		$f->attr('name', 'cacheTime');
 		$f->label = $this->_('Cache time');
 		$f->size = 0;
-		$f->description = sprintf(
-			$this->_('The number of seconds an API response should be cached for. The default cache time is %1$s (%2$s days). %3$s means no cache (not recommended).'),
+		$f->description = $this->_('The number of seconds an API response should be cached for.');
+		$f->notes = sprintf(
+			$this->_('Default is %1$s (%2$s days). %3$s means no cache (not recommended).'),
 			'`' . self::defaultCacheTime . '`',
-			round(self::defaultCacheTime / 86400, 2), // days, e.g. 100 or 0.01
+			round(self::defaultCacheTime / 86400, 2), // days, e.g. 60 or 0.01
 			'`0`'
 		);
 		$f->value = $field->get('cacheTime');
@@ -726,7 +727,8 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		$f->addOption(1, $this->_('Yes'));
 		$f->addOption(0, $this->_('No'));
 		$f->optionColumns = 1;
-		$f->description = $this->_('E.g. `https://bücher.de/`. Without this setting such URLs are not accepted (domains in punycode like `xn--bcher-kva.de` always work). Fetching requires the PHP extension intl.');
+		$f->description = $this->_('Allows URLs with non-ASCII domain names like `https://bücher.de/`.');
+		$f->notes = $this->_('Default is no. Domains in punycode like `xn--bcher-kva.de` always work. Fetching requires the PHP extension intl.');
 		$f->attr('value', $field->get('allowIDN') ? 1 : 0);
 		$f->columnWidth = 50;
 
