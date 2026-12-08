@@ -14,6 +14,27 @@ adds some processwire magic. It is inspired by Ryan's example module FieldtypeEv
 - Support for [ProcessGraphQL](https://processwire.com/modules/process-graph-ql/) with the additional module *GraphQLFieldtypeOembed*
 - Filter result with [hooks](#result-hooks)
 
+## Breaking changes
+
+### 1.2.0 (upgrading from 1.1.x)
+- **Empty fields return an empty `Oembed` object instead of `null`.**
+  Checks like `if($page->embed)`, `$page->embed ?: …` or `$page->embed ?? …` now always treat the field as filled.
+  Use `$page->embed->empty` instead (see [Check emptiness](#check-emptiness)).
+- **The unformatted blank value is an empty string.** `$page->getUnformatted('embed')` now always returns the URL
+  string (`''` if empty), never an `Oembed` object.
+- **The `date` property is no longer formatted.** Previously `date` was converted to ISO 8601 (`wireDate('c', …)`);
+  now the raw value from the provider is returned. Format it yourself if needed, e.g. with a `filterProps` hook.
+- **Selectors on oembed properties compare real values.** `embed.width>=200`, `<`, `>`, `<=`, `!=` now compare
+  as expected (before, they effectively only matched equality). Numeric values are compared as numbers, so e.g.
+  `embed.title=2024` also matches titles starting with `2024`. Invalid operators throw a `WireException`
+  (before: `mysqli_sql_exception`).
+- **Fetch errors no longer abort saving.** Errors are logged to `oembed-refresh`; if the URL is unchanged, the
+  previous oembed data is kept.
+- **Default cache time.** Fields without a saved cache time now use the default (`8640000` s = 100 days) instead
+  of expiring immediately.
+- **Admin preview is escaped.** Values from the provider are HTML-escaped in the field preview.
+- **Removed constant** `FieldtypeOembed::installEssenceMsg`.
+
 ## Install
 
 1. Copy the files for this module to /site/modules/FieldtypeOembed/
@@ -40,6 +61,14 @@ adds some processwire magic. It is inspired by Ryan's example module FieldtypeEv
 Set up the Lazycron schedule. The cache expiration is configurable in the field settings.
 
 ![Lazycron](https://user-images.githubusercontent.com/11630948/116866358-8e7b6000-ac0b-11eb-8793-a5a06546ff09.png)
+
+Expired entries are refreshed oldest first. To limit the number of pages refreshed per run (e.g. on sites with many oembed
+fields), disable the Lazycron schedule and call the refresh yourself with a maximum (`0` = unlimited):
+
+```php
+// refresh at most 50 expired pages (across all oembed fields)
+$modules->get('FieldtypeOembed')->refreshOembedData(null, 50);
+```
 
 ### Custom Provider for Essence
 You can configure your own `Oembed` or `OpenGraph` providers for Essence.  
@@ -172,9 +201,14 @@ $page->embed
 ```
 
 ### Check emptiness
+With output formatting on, `$page->embed` is always an `Oembed` object, even if the field is empty.
+Use the `empty` property instead of a truthy check.
 ````php
 /** @var boolean **/
 $page->embed->empty
+
+// don't: an empty field still returns an object
+if($page->embed) { … }
 ````
 
 ### Render

@@ -22,21 +22,28 @@ class GraphQLFieldtypeOembed extends WireData implements Module {
 
 		return [
 			'title' => 'GraphQLFieldtypeOembed',
-			'version' => 116,
+			'version' => 120,
 			'summary' => 'GraphQL support for FieldtypeOembed.',
 			'icon' => 'globe',
 			'requires' => ['FieldtypeOembed', 'PHP>=7.4.0']
 		];
 	}
 
+	/**
+	 * Shared type instance: GraphQL requires unique type names, so all Oembed fields use the same type
+	 * @var ObjectType|null
+	 */
+	private static ?ObjectType $type = null;
+
 	public static function getType(Field $field) {
-		return new ObjectType([
+		if(self::$type instanceof ObjectType) return self::$type;
+		return self::$type = new ObjectType([
 			'name' => 'Oembed',
 			'fields' => [
 
 				'empty' => [
 					'type' => Type::boolean(),
-					'resolve' => function($value) { return (boolean) $value->empty; }
+					'resolve' => function($value) { return (bool) $value->empty; }
 				],
 
 				'title' => [

@@ -9,10 +9,11 @@
 namespace ProcessWire;
 
 // load vendors
-use \Essence\Di\Container;
-use \Essence\Essence;
-use \Essence\Media;
-use \Essence\Provider;
+use Essence\Di\Container;
+use Essence\Essence;
+use Essence\Media;
+use Essence\Provider;
+use Exception;
 
 
 /**
@@ -33,13 +34,15 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 	const MysqlDatetimeFormat = 'Y-m-d H:i:s';
 	const refreshLog = 'oembed-refresh';
-	const installEssenceMsg = '';
+	const defaultCacheTime = 8640000;
+
 	private ?Essence $essence = null;
+	protected string $installEssenceMsg = '';
 
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
-			'version' => 116,
+			'version' => 120,
 			'summary' => 'Collect and store Oembed Data',
 			'href' => 'https://github.com/neuerituale/FieldtypeOembed',
 			'icon' => 'globe',
@@ -68,14 +71,15 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	}
 
 	/**
-	 * Return the database schema that defines an Event
+	 * Return the database schema
+	 * `DEFAULT NULL` is required so that ProcessWire writes NULL instead of '' for an unknown expiry.
 	 * @param Field $field
 	 * @return array
 	 */
 	public function getDatabaseSchema(Field $field): array {
 		$schema = parent::getDatabaseSchema($field);
 		$schema['oembed'] = 'JSON';
-		$schema['expires'] = 'DATETIME';
+		$schema['expires'] = 'DATETIME DEFAULT NULL';
 		return $schema;
 	}
 
@@ -99,14 +103,40 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 	/**
 	 * Return a blank ready-to-populate value
+	 * The unformatted value is the URL string; formatValue() returns the Oembed object.
 	 *
 	 * @param Page $page
 	 * @param Field $field
-	 * @return Oembed
+	 * @return string
 	 *
 	 */
-	public function getBlankValue(Page $page, Field $field): Oembed {
-		return new Oembed($page, $field);
+	public function getBlankValue(Page $page, Field $field): string {
+		return '';
+	}
+
+	/**
+	 * Create a new (empty) Oembed object
+	 * @param Page $page
+	 * @param Field $field
+	 * @param array $data
+	 * @return Oembed
+	 */
+	public function newOembed(Page $page, Field $field, array $data = []): Oembed {
+		$oembed = new Oembed($page, $field);
+		if(count($data)) $oembed->setArray($data);
+		return $oembed;
+	}
+
+	/**
+	 * Sanitize value (URL string). Oembed objects are converted to their URL.
+	 * @param Page $page
+	 * @param Field $field
+	 * @param string|Oembed $value
+	 * @return string
+	 */
+	public function sanitizeValue(Page $page, Field $field, $value) {
+		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
+		return parent::sanitizeValue($page, $field, $value);
 	}
 
 	/**
@@ -117,14 +147,14 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 * @return string
 	 */
 	public function ___wakeupValue(Page $page, Field $field, $value): string {
-		$oembedObj = $this->getBlankValue($page, $field);
-		$oembedData = json_decode($value['oembed'],JSON_OBJECT_AS_ARRAY);
-		if(is_array($oembedData)) $oembedObj->setArray($oembedData);
 
-		$page->setQuietly('_oembedObj' . $field->name, $oembedObj);
-		$page->setQuietly('_oembedExpires' . $field->name, $this->datetime->date('ts', $value['expires']));
+		$url = (string) ($value['data'] ?? '');
+		$oembedData = json_decode((string) ($value['oembed'] ?? ''), true);
+		$expires = empty($value['expires']) ? 0 : (int) $this->datetime->date('ts', $value['expires']);
 
-		return $value['data'];
+		$this->setOembedCache($page, $field, $url, is_array($oembedData) ? $oembedData : [], $expires);
+
+		return $url;
 	}
 
 	/**
@@ -136,16 +166,37 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 */
 	public function ___sleepValue(Page $page, Field $field, $value): array {
 
-		// get raw data
-		if($value instanceof Oembed) $value = $page->getUnformatted($field->name);
+		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
+		$value = (string) $value;
 
-		$oembedData = $this->fetch($value);
+		try {
+			$oembedData = $this->fetch($value);
+		} catch(Exception $exception) {
+			$oembedData = [];
+			$this->log->save(self::refreshLog, "Error fetching $value: " . $exception->getMessage());
+		}
+
+		// keep previous data if the fetch failed (e.g. provider temporarily unavailable) and the URL is unchanged
+		if(!count($oembedData)) {
+			$previous = $page->get('_oembedObj' . $field->name);
+			if(
+				$previous instanceof Oembed &&
+				!$previous->get('empty') &&
+				$page->get('_oembedUrl' . $field->name) === $value
+			) {
+				$oembedData = $previous->getArray();
+				unset($oembedData['empty']);
+				$this->log->save(self::refreshLog, "No oembed data for $value, keeping previous data");
+			}
+		}
+
+		$expires = count($oembedData) ? time() + $this->getCacheTime($field) : 0;
+		$this->setOembedCache($page, $field, $value, $oembedData, $expires);
+
 		return [
 			'data' => $value,
 			'oembed' => json_encode($oembedData, JSON_FORCE_OBJECT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-			'expires' => $oembedData
-				? $this->datetime->date(self::MysqlDatetimeFormat, time() + $field->get('cacheTime'))
-				: 0
+			'expires' => $expires ? $this->datetime->date(self::MysqlDatetimeFormat, $expires) : null,
 		];
 	}
 
@@ -157,7 +208,14 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 * @return Oembed
 	 */
 	public function ___formatValue(Page $page, Field $field, $value) {
-		return $page->get('_oembedObj' . $field->name);
+
+		if($value instanceof Oembed) return $value;
+
+		// use cached object only if it belongs to the current URL
+		$oembed = $page->get('_oembedObj' . $field->name);
+		if($oembed instanceof Oembed && $page->get('_oembedUrl' . $field->name) === (string) $value) return $oembed;
+
+		return $this->newOembed($page, $field);
 	}
 
 	/**
@@ -167,7 +225,31 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 * @return bool
 	 */
 	public function isDeleteValue(Page $page, Field $field, $value): bool {
+		if($value instanceof Oembed) return (bool) $value->get('empty');
 		return empty($value);
+	}
+
+	/**
+	 * Store the Oembed object for the given URL on the page (used by formatValue)
+	 * @param Page $page
+	 * @param Field $field
+	 * @param string $url
+	 * @param array $oembedData
+	 * @param int $expires timestamp, 0 = unknown
+	 */
+	protected function setOembedCache(Page $page, Field $field, string $url, array $oembedData, int $expires) {
+		$page->setQuietly('_oembedObj' . $field->name, $this->newOembed($page, $field, $oembedData));
+		$page->setQuietly('_oembedUrl' . $field->name, $url);
+		$page->setQuietly('_oembedExpires' . $field->name, $expires);
+	}
+
+	/**
+	 * @param Field $field
+	 * @return int
+	 */
+	protected function getCacheTime(Field $field): int {
+		$cacheTime = $field->get('cacheTime');
+		return is_null($cacheTime) ? self::defaultCacheTime : (int) $cacheTime;
 	}
 
 	/**
@@ -176,6 +258,8 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 * @return array
 	 */
 	public function fetch($url): array {
+
+		if(!strlen((string) $url)) return [];
 
 		/** @var Essence $essence */
 		$essence = $this->getEssence();
@@ -186,7 +270,8 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		// get properties and rewrite keys (camelCase)
 		$props = $embed->filledProperties();
-		return $this->arrayMapKeys($props, [$this->sanitizer, 'camelCase']);
+		$props = $this->arrayMapKeys($props, [$this->sanitizer, 'camelCase']);
+		return $this->filterProps($props);
 	}
 
 	/**
@@ -203,29 +288,30 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 	/**
 	 * Get the essence instance
-	 * @param $configuration
+	 * The instance is cached if no additional configuration is given.
+	 * @param array $configuration
 	 * @return Essence
-	 * @throws \Exception
+	 * @throws Exception
 	 */
 	public function ___getEssence($configuration = []): Essence {
 
-		if($this->essence instanceof Essence) return $this->essence;
+		$useCache = !count($configuration);
+		if($useCache && $this->essence instanceof Essence) return $this->essence;
 
 		// check global essence class and include autoload
 		if(!class_exists("\Essence\Essence")) {
-			if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new \Exception($this->installEssenceMsg);
+			if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new Exception($this->installEssenceMsg);
 			require_once(/*NoCompile*/__DIR__ . '/vendor/autoload.php');
 		}
 
 		// parse customProviders JSON and add to configuration array;
-		try { $customProviders = json_decode($this->customProviders, JSON_OBJECT_AS_ARRAY);}
-		catch(\Exception $e) { /* ignore */ }
-		if(isset($customProviders) && is_array($customProviders) && count($customProviders))
+		$customProviders = json_decode((string) $this->customProviders, true);
+		if(is_array($customProviders) && count($customProviders))
 			$configuration = array_merge($configuration, $this->makeCustomProvidersConfig($customProviders));
 
-		// return instance
-		$this->essence = new Essence($configuration);
-		return $this->essence;
+		$essence = new Essence($configuration);
+		if($useCache) $this->essence = $essence;
+		return $essence;
 	}
 
 	/**
@@ -246,7 +332,7 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 				// Add new provider
 				if(is_array($value)) {
-					$configuration[$key] = \Essence\Di\Container::unique(function(Container $C) use ($value) {
+					$configuration[$key] = Container::unique(function(Container $C) use ($value) {
 						/** @var Provider\MetaTags|Provider\OEmbed|Provider $provider */
 						$provider = $C->get($value['class'] . 'Provider');
 						if(array_key_exists('endpoint', $value) && method_exists($provider, 'setEndpoint'))
@@ -262,7 +348,7 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 					$configuration['filters'][$key] = false;
 				}
 
-			} catch(\Exception $e) { /* ignore */ }
+			} catch(Exception $e) { /* ignore */ }
 
 		}
 
@@ -272,58 +358,55 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 	/**
 	 * Method called when the field is database-queried from a $pages->find() selector
-	 * @param DatabaseQuerySelect|PageFinderDatabaseQuerySelect
+	 * @param DatabaseQuerySelect|PageFinderDatabaseQuerySelect $query
 	 * @param string $table
 	 * @param string $subfield
 	 * @param string $operator
 	 * @param string $value
 	 * @return DatabaseQuerySelect|PageFinderDatabaseQuerySelect
+	 * @throws WireException
 	 */
 	public function getMatchQuery($query, $table, $subfield, $operator, $value) {
 
-		if($subfield === 'data') {
+		if($subfield === 'data') return parent::getMatchQuery($query, $table, $subfield, $operator, $value);
 
-			return parent::getMatchQuery($query, $table, $subfield, $operator, $value);
-
-		} else {
-
-			// sanitize names
-			$field = $this->sanitizer->fieldName($subfield);
-			$table = $this->database->escapeTable($table);
-
-			// convert to timestamp
-			if($subfield === 'expires') {
-				$value = $this->datetime->date(self::MysqlDatetimeFormat, $value);
-				$query->where("$table.expires{$operator}?", $value);
-				$query->where("$table.expires>?", 0);
-
-			} else {
-
-				// cast to int or float
-				if(is_numeric($value)) $value = $value*1;
-
-				if($this->database->isOperator($operator, WireDatabasePDO::operatorTypeComparison)) {
-					if(!strlen($value)) {
-
-						$col = "JSON_EXTRACT(oembed, \"$.$field\")";
-						if($operator === '=') {
-							$where = "$col IS NULL OR $col='' OR JSON_CONTAINS(oembed, '{\"$field\": null}')=1";
-						} else {
-							$where = "$col IS NOT NULL AND $col !='' AND JSON_CONTAINS(oembed, '{\"$field\": null}')!=1";
-						}
-						$query->where($where);
-
-					} else {
-						$query->where("JSON_CONTAINS(oembed, ?, '$.$field') $operator 1", json_encode($value));
-					}
-				} else {
-					throw new \mysqli_sql_exception('Invalid operator for subfield: ' . $operator);
-				}
-			}
-
-			return $query;
-
+		$database = $this->database;
+		if(!$database->isOperator($operator, WireDatabasePDO::operatorTypeComparison)) {
+			throw new WireException(sprintf('Invalid operator "%s" for subfield "%s"', $operator, $subfield));
 		}
+
+		$table = $database->escapeTable($table);
+
+		// expires (DATETIME column)
+		if($subfield === 'expires') {
+			$query->where("$table.expires{$operator}?", $this->datetime->date(self::MysqlDatetimeFormat, $value));
+			$query->where("$table.expires>?", 0);
+			return $query;
+		}
+
+		// oembed properties (JSON column)
+		$name = $this->sanitizer->fieldName($subfield);
+		$extract = "JSON_EXTRACT($table.oembed, '$.$name')";
+		$unquoted = "JSON_UNQUOTE($extract)";
+		$value = (string) $value;
+
+		// empty / not empty
+		if(!strlen($value)) {
+			$isEmpty = "($extract IS NULL OR JSON_TYPE($extract)='NULL' OR $unquoted='')";
+			$query->where($operator === '=' ? $isEmpty : "NOT $isEmpty");
+		}
+
+		// numeric comparison
+		elseif(is_numeric($value)) {
+			$query->where("CAST($unquoted AS DECIMAL(20,6)) $operator ?", $value);
+		}
+
+		// string comparison
+		else {
+			$query->where("$unquoted $operator ?", $value);
+		}
+
+		return $query;
 	}
 
 	/**
@@ -337,29 +420,31 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		// defaults
 		if(is_null($field->get('noRelative'))) $field->set('noRelative', 1);
-		if(is_null($field->get('cacheTime'))) $field->set('cacheTime', 8640000);
+		if(is_null($field->get('cacheTime'))) $field->set('cacheTime', self::defaultCacheTime);
 
 		$inputfields = parent::___getConfigInputfields($field);
 
-		/** @var InputfieldRadios $f */
+		/** @var InputfieldInteger $f */
 		$f = $this->modules->get('InputfieldInteger');
 		$f->attr('name', 'cacheTime');
 		$f->label = $this->_('Cachetime');
 		$f->columnWidth = 33;
 		$f->description = sprintf(
 			$this->_('The number of seconds an API response should be cached for. The default cache time is %1$s (%2$s days). %3$s means no cache (not recommended).'),
-			'`8640000`',
+			'`' . self::defaultCacheTime . '`',
 			'100',
 			'`0`'
 		);
 		$f->value = $field->get('cacheTime');
 
-		// add before noRelative
+		// add before noRelative and hide noRelative field
 		$noRelative = $inputfields->get('noRelative');
-		$inputfields->insertBefore($f, $noRelative);
-
-		// hide noRelative field
-		$noRelative->collapsed = Inputfield::collapsedHidden;
+		if($noRelative) {
+			$inputfields->insertBefore($f, $noRelative);
+			$noRelative->collapsed = Inputfield::collapsedHidden;
+		} else {
+			$inputfields->add($f);
+		}
 
 		return $inputfields;
 	}
@@ -379,13 +464,13 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		$out = [];
 		foreach ($array as $key => $value) {
-			$out[$callable($key, $options)] = is_array($value && $options['recursive'])
+			$out[$callable($key, $options)] = (is_array($value) && $options['recursive'])
 				? $this->arrayMapKeys($value, $callable, $options)
 				: $value
 			;
 		}
 
-		return $this->filterProps($out);
+		return $out;
 	}
 
 	/**
@@ -397,13 +482,20 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 	/**
 	 * Refresh all oembed fields. Respect the expires time
-	 * @param $event
+	 * @param HookEvent|null $event
+	 * @param int $max Maximum number of pages to refresh per run (0 = unlimited)
 	 * @return void
 	 */
-	public function refreshOembedData($event = null) {
+	public function refreshOembedData($event = null, int $max = 0) {
+		$counter = 0;
 		foreach(wire()->fields->findByType($this) as $field) {
 			$expiredPages = $this->pages->findMany("{$field->name}.expires<now, {$field->name}.expires>0, check_access=0, include=hidden, sort={$field->name}.expires");
 			foreach($expiredPages as $expiredPage) {
+
+				// stop after $max refreshes (across all fields)
+				if($max > 0 && $counter >= $max) return;
+				$counter++;
+
 				try {
 					$expiredPage->of(false);
 					$expiredPage->save($field->name);
@@ -411,7 +503,7 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 						self::refreshLog,
 						'Refresh Oembed Data From URL ' . $expiredPage->getUnformatted($field->name)
 					);
-				} catch(\Exception $exception) {
+				} catch(Exception $exception) {
 					wire()->log->save(
 						self::refreshLog,
 						'Error in field ' . $expiredPage->getUnformatted($field->name) . ': ' . $exception->getMessage()
@@ -421,4 +513,3 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 		}
 	}
 }
-

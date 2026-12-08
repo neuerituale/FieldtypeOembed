@@ -34,10 +34,10 @@ class Oembed extends WireData {
 	}
 
 	/**
-	 * Set a value to the event: date, location or notes
+	 * Set an oembed property; any property other than "empty" marks the object as not empty
 	 *
 	 * @param string $key
-	 * @param string $value
+	 * @param mixed $value
 	 * @return WireData|self
 	 *
 	 */
@@ -46,8 +46,6 @@ class Oembed extends WireData {
 		// declare as valid
 		if($key !== 'empty') $this->set('empty', false);
 
-		// date
-		if($key === 'date') $value = $value ? wireDate('c', $value) : '';
 		return parent::set($key, $value);
 	}
 

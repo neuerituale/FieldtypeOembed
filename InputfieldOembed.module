@@ -19,7 +19,7 @@ class InputfieldOembed extends InputfieldURL {
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
-			'version' => 116,
+			'version' => 120,
 			'summary' => 'Inputfield for FieldtypeOembed.',
 			'icon' => 'globe',
 			'requires' => ['FieldtypeOembed', 'PHP>=7.4.0'],
@@ -69,20 +69,23 @@ class InputfieldOembed extends InputfieldURL {
 	 * @param ?Oembed $oembed
 	 * @return string
 	 */
-	public function ___oembedPreview(Oembed $oembed = null): string {
+	public function ___oembedPreview(?Oembed $oembed = null): string {
 
 		$out = '';
 
 		if($oembed instanceof Oembed && !$oembed->empty) {
 
+			// values come from external providers: escape everything
+			$e = function($key) use ($oembed) { return $this->sanitizer->entities((string) $oembed->get($key)); };
+
 			$out .= '<div class="InputfieldOembedPreview">';
-			if($oembed->has('thumbnailUrl')) $out .= "<img src='$oembed->thumbnailUrl' width='150' />";
-			if($oembed->has('title')) $out .= "<h4>$oembed->title</h4>";
+			if($oembed->has('thumbnailUrl')) $out .= "<img src='" . $e('thumbnailUrl') . "' width='150' alt='' />";
+			if($oembed->has('title')) $out .= '<h4>' . $e('title') . '</h4>';
 
 			$out .= '<ul>';
-				if($oembed->has('providerName')) $out .= '<li>' . __('Provider: ') . $oembed->providerName . '</li>';
-				if($oembed->has('type')) $out .= '<li>' . __('Type: ') . $oembed->type . '</li>';
-				if($oembed->has('authorName')) $out .= '<li>' . __('Author: ') . $oembed->authorName . '</li>';
+				if($oembed->has('providerName')) $out .= '<li>' . __('Provider: ') . $e('providerName') . '</li>';
+				if($oembed->has('type')) $out .= '<li>' . __('Type: ') . $e('type') . '</li>';
+				if($oembed->has('authorName')) $out .= '<li>' . __('Author: ') . $e('authorName') . '</li>';
 
 			$out .= '</ul>';
 			$out .= '</div>';
@@ -100,14 +103,13 @@ class InputfieldOembed extends InputfieldURL {
 
 		$inputfields = parent::___getConfigInputfields();
 
-		/** @var InputfieldCheckbox $inputfields */
 		$inputfields->add([
 			'type' => 'checkbox',
 			'name' => 'hideOembedErrors',
 			'label' => __('Oembed errors'),
 			'checkboxLabel' => __('Skip errors'),
 			'description' => __('Hide the error message in field rendering, if no oembed data or provider found. This is useful if you want to use the field for simple URLs as well.'),
-			'checked' => $this->hasField->hideOembedErrors
+			'checked' => $this->hasField instanceof Field && $this->hasField->get('hideOembedErrors')
 		]);
 
 		return $inputfields;
