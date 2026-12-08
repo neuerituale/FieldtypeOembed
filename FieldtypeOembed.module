@@ -28,6 +28,7 @@ use Throwable;
  * @method bool validateResult(Extractor $info)
  * @method array mapInfo(Extractor $info)
  * @method array filterProps(array $out)
+ * @method bool isAllowedResult(array $data, Page $page, Field $field)
  * @method string markupValue(Page $page, Field $field, $value = null, $property = '')
  *
  * @package ProcessWire
@@ -320,6 +321,12 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 				$oembedData = $previous;
 				$this->log->save(self::refreshLog, "No oembed data for $value, keeping previous data");
 			}
+		}
+
+		// result (also previous data) not allowed for this field (hook isAllowedResult): store no data
+		if(count($oembedData) && !$this->isAllowedResult($oembedData, $page, $field)) {
+			$this->log->save(self::refreshLog, "Result not allowed for field $field->name: $value");
+			$oembedData = [];
 		}
 
 		$expires = count($oembedData) ? time() + $this->getCacheTime($field) : 0;
@@ -784,6 +791,17 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 * @return array
 	 */
 	public function ___filterProps(array $out) : array { return $out; }
+
+	/**
+	 * May the fetched data be stored in this field? (hookable)
+	 * Hook after it to restrict a field to certain types or providers. If false, no data is stored for the URL
+	 * (previous data is not kept either) and the field shows the "no oembed data" error.
+	 * @param array $data Mapped and filtered properties (type, providerName, providerUrl, width …)
+	 * @param Page $page Page being saved (a placeholder page for custom fields of file/image fields)
+	 * @param Field $field
+	 * @return bool
+	 */
+	public function ___isAllowedResult(array $data, Page $page, Field $field): bool { return true; }
 
 	/**
 	 * Refresh all oembed fields. Respect the expires time

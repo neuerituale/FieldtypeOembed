@@ -347,6 +347,7 @@ Oembed properties support the operators `=`, `!=`, `<`, `>`, `<=` and `>=`.
 | `FieldtypeOembed::validateResult(Extractor $info)` | Is the result usable? Default: HTTP status < 400 and an embed code, oEmbed data or OpenGraph/Twitter title. |
 | `FieldtypeOembed::mapInfo(Extractor $info)` | Maps the embed/embed result to the stored properties. |
 | `FieldtypeOembed::filterProps(array $props)` | Filter or change the mapped properties before they are stored. |
+| `FieldtypeOembed::isAllowedResult(array $props, Page $page, Field $field)` | May the result be stored in this field? Default: `true`. If `false`, no data is stored and previous data is not kept. |
 
 Add your hooks in `/site/ready.php`. The data is fetched when a page is saved, so changes apply to newly saved or
 refreshed entries.
@@ -374,6 +375,18 @@ $wire->addHookAfter('FieldtypeOembed::mapInfo', function(HookEvent $event) {
    $event->return = $props;
 });
 ```
+
+### Allow only certain types or providers in a field
+```php
+// field "video": only videos from YouTube or Vimeo
+$wire->addHookAfter('FieldtypeOembed::isAllowedResult', function(HookEvent $event) {
+   [$props, $page, $field] = $event->arguments();
+   if($field->name !== 'video') return;
+   $event->return = ($props['type'] ?? '') === 'video'
+      && in_array($props['providerName'] ?? '', ['YouTube', 'Vimeo'], true);
+});
+```
+A rejected URL is logged in the `oembed-refresh` log; the field shows the "no oembed data" error.
 
 ### Change a value
 ```php
@@ -445,7 +458,7 @@ Missing values are returned as `""`, `0` or `[]`.
 - No longer extends `FieldtypeURL`
 - Access tokens and Twitch parent domain in `$config`; new module settings (custom endpoints, query parameters, allowed domains, HTTP, refresh limit), list of included providers
 - New properties `description`, `ratio`, `image`, `icon`, `favicon`, `keywords`, `publishedTime`, `language`, `license`
-- New hooks `createEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`
+- New hooks `createEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`, `isAllowedResult()`
 - Fields changed to Oembed (e.g. from URL) are fetched by LazyCron
 - Admin listings show the linked title instead of the embed code
 - German translation
