@@ -23,7 +23,7 @@ use Throwable;
  * @method string wakeupValue(Page $page, Field $field, $value)
  * @method array sleepValue(Page $page, Field $field, $value)
  * @method Oembed formatValue(Page $page, Field $field, $value)
- * @method Embed getEmbed()
+ * @method Embed createEmbed()
  * @method bool isAllowedUrl(string $url)
  * @method bool validateResult(Extractor $info)
  * @method array mapInfo(Extractor $info)
@@ -281,7 +281,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		$allowed = !strlen($value) || $this->isAllowedUrl($value);
 
 		try {
-			$oembedData = $allowed ? $this->fetch($value) : [];
+			$oembedData = $allowed && strlen($value) ? $this->fetchAllowed($value) : [];
 		} catch(Throwable $exception) {
 			$oembedData = [];
 			$this->log->save(self::refreshLog, "Error fetching $value: " . $exception->getMessage());
@@ -370,9 +370,18 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 * @throws Throwable on network errors or blocked URLs
 	 */
 	public function fetch($url): array {
-
 		$url = trim((string) $url);
 		if(!strlen($url) || !$this->isAllowedUrl($url)) return [];
+		return $this->fetchAllowed($url);
+	}
+
+	/**
+	 * Fetch and map the data for a URL that was already checked by isAllowedUrl()
+	 * @param string $url
+	 * @return array Empty array if nothing usable was found
+	 * @throws Throwable on network errors or blocked URLs
+	 */
+	protected function fetchAllowed(string $url): array {
 
 		$info = $this->getEmbed()->get($this->idnToAscii($url));
 		if(!$this->validateResult($info)) return [];
@@ -465,13 +474,22 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Get the Embed instance (hookable, e.g. to add adapters or detectors)
+	 * embed/embed instance, created once per request by createEmbed()
 	 * @return Embed
-	 * @throws WireException if the library is not installed
+	 * @throws WireException if embed/embed is not installed
 	 */
-	public function ___getEmbed(): Embed {
+	public function getEmbed(): Embed {
+		return $this->embed ??= $this->createEmbed();
+	}
 
-		if($this->embed instanceof Embed) return $this->embed;
+	/**
+	 * Create the embed/embed instance (hookable, called once per request)
+	 * Hook after it to add adapters, detectors, settings or HTTP headers.
+	 * @return Embed
+	 * @throws WireException if embed/embed is not installed
+	 */
+	public function ___createEmbed(): Embed {
+
 		$this->loadLibrary();
 
 		// http client
@@ -510,8 +528,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		$embed->setSettings($settings);
 
-		$this->embed = $embed;
-		return $this->embed;
+		return $embed;
 	}
 
 	/**

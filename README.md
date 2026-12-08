@@ -68,7 +68,7 @@ Existing data keeps working until it is refreshed: the stored property names are
   - The module setting *Custom Providers* (Essence JSON) is removed, see [custom oEmbed endpoints](#custom-oembed-endpoints).
     Disabling providers (`false`) is replaced by [allowed domains](#allowed-domains).
   - Every URL returns data now, at least a link preview from OpenGraph/meta data (see [included providers](#included-providers)).
-  - Hooks `getEssence()` and `validateEssenceResult()` are replaced by [`getEmbed()` and `validateResult()`](#hooks).
+  - Hooks `getEssence()` and `validateEssenceResult()` are replaced by [`createEmbed()` and `validateResult()`](#hooks).
     `arrayMapKeys()` is removed; the mapping is done in the new hook `mapInfo()`.
   - `url` is the canonical URL of the provider (e.g. `https://` instead of `http://`).
   - Some providers deliver different values than with Essence (e.g. title or thumbnail size).
@@ -338,7 +338,7 @@ Oembed properties support the operators `=`, `!=`, `<`, `>`, `<=` and `>=`.
 | Hook | Description |
 |---|---|
 | `FieldtypeOembed::isAllowedUrl(string $url)` | May the URL be fetched? Default: module setting *Allowed URLs*. |
-| `FieldtypeOembed::getEmbed()` | Returns the `Embed\Embed` instance; add adapters, detectors or HTTP headers. |
+| `FieldtypeOembed::createEmbed()` | Creates the `Embed\Embed` instance (once per request); add adapters, detectors or HTTP headers. |
 | `FieldtypeOembed::validateResult(Extractor $info)` | Is the result usable? Default: HTTP status < 400 and an embed code, oEmbed data or OpenGraph/Twitter title. |
 | `FieldtypeOembed::mapInfo(Extractor $info)` | Maps the embed/embed result to the stored properties. |
 | `FieldtypeOembed::filterProps(array $props)` | Filter or change the mapped properties before they are stored. |
@@ -348,7 +348,7 @@ refreshed entries.
 
 ### Add an adapter or HTTP header
 ```php
-$wire->addHookAfter('FieldtypeOembed::getEmbed', function(HookEvent $event) {
+$wire->addHookAfter('FieldtypeOembed::createEmbed', function(HookEvent $event) {
    /** @var \Embed\Embed $embed */
    $embed = $event->return;
    $embed->getExtractorFactory()->addAdapter('mysite.com', \MySite\EmbedExtractor::class);
@@ -440,7 +440,7 @@ Missing values are returned as `""`, `0` or `[]`.
 - No longer extends `FieldtypeURL`
 - Access tokens and Twitch parent domain in `$config`; new module settings (custom endpoints, query parameters, allowed domains, HTTP, refresh limit), list of included providers
 - New properties `description`, `ratio`, `image`, `icon`, `favicon`, `keywords`, `publishedTime`, `language`, `license`
-- New hooks `getEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`
+- New hooks `createEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`
 - Fields changed to Oembed (e.g. from URL) are fetched by LazyCron
 - Admin listings show the linked title instead of the embed code
 - German translation

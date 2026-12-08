@@ -11,7 +11,7 @@ namespace ProcessWire;
 /**
  * Collects input for InputfieldOembed fields
  * @method string render()
- * @method string oembedPreview($oembed): string
+ * @method string oembedPreview(?Oembed $oembed = null)
  */
 
 class InputfieldOembed extends InputfieldURL {

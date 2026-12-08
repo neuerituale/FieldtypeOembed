@@ -15,7 +15,7 @@ use Psr\Http\Message\UriInterface;
 /**
  * embed/embed adapter for oEmbed endpoints configured in the module settings ("Custom oEmbed endpoints")
  *
- * Registered by FieldtypeOembed::getEmbed() for each configured domain (subdomains included).
+ * Registered by FieldtypeOembed::createEmbed() for each configured domain (subdomains included).
  * The endpoints are passed as setting `fieldtypeoembed:endpoints` (domain => endpoint).
  * Only loaded after the embed/embed autoloader.
  */
