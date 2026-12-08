@@ -169,6 +169,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		$inputfield = $this->modules->get('InputfieldOembed');
 		$inputfield->set('noRelative', 1); // only absolute URLs
 		$inputfield->set('addRoot', 0);
+		$inputfield->set('allowIDN', $field->get('allowIDN') ? 1 : 0);
 
 		return $inputfield;
 	}
@@ -209,7 +210,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	public function sanitizeValue(Page $page, Field $field, $value): string {
 		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
 		if(!is_string($value) || !strlen(trim($value))) return '';
-		return $this->sanitizer->httpUrl(trim($value));
+		return $this->sanitizer->httpUrl(trim($value), ['allowIDN' => (bool) $field->get('allowIDN')]);
 	}
 
 	/**
@@ -373,10 +374,25 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		$url = trim((string) $url);
 		if(!strlen($url) || !$this->isAllowedUrl($url)) return [];
 
-		$info = $this->getEmbed()->get($url);
+		$info = $this->getEmbed()->get($this->idnToAscii($url));
 		if(!$this->validateResult($info)) return [];
 
 		return $this->filterProps($this->mapInfo($info));
+	}
+
+	/**
+	 * Convert an internationalized domain name to punycode (`bücher.de` → `xn--bcher-kva.de`): curl can't fetch IDNs
+	 * Requires the PHP extension intl, otherwise the URL is returned unchanged.
+	 * @param string $url
+	 * @return string
+	 */
+	public function idnToAscii(string $url): string {
+		$host = (string) parse_url($url, PHP_URL_HOST);
+		if(!strlen($host) || !preg_match('/[^\x20-\x7e]/', $host) || !function_exists('idn_to_ascii')) return $url;
+		$ascii = idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+		if(!is_string($ascii) || !strlen($ascii)) return $url;
+		$pos = strpos($url, $host);
+		return $pos === false ? $url : substr_replace($url, $ascii, $pos, strlen($host));
 	}
 
 	/**
@@ -698,6 +714,19 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 			'`0`'
 		);
 		$f->value = $field->get('cacheTime');
+		$f->columnWidth = 50;
+
+		$inputfields->add($f);
+
+		// same setting name as FieldtypeURL, so the value of 1.x fields is kept
+		/** @var InputfieldCheckbox $f */
+		$f = $this->modules->get('InputfieldCheckbox');
+		$f->attr('name', 'allowIDN');
+		$f->label = $this->_('Internationalized domain names (IDN)');
+		$f->checkboxLabel = $this->_('Allow non-ASCII domain names');
+		$f->description = $this->_('E.g. `https://bücher.de/`. Without this setting such URLs are not accepted (domains in punycode like `xn--bcher-kva.de` always work). Fetching requires the PHP extension intl.');
+		$f->attr('checked', $field->get('allowIDN') ? 'checked' : '');
+		$f->columnWidth = 50;
 
 		$inputfields->add($f);
 

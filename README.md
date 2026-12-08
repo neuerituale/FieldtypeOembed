@@ -75,7 +75,8 @@ Existing data keeps working until it is refreshed: the stored property names are
   - Requests to local/private addresses are blocked unless *Allow private networks* is enabled.
 - **`FieldtypeOembed` no longer extends `FieldtypeURL`.**
   - `$field->type instanceof FieldtypeURL` (or `FieldtypeText`) is `false`.
-  - The field settings of URL/text fields (relative URLs, add root, IDN, quotes, text formatters) are removed.
+  - The field settings of URL/text fields (relative URLs, add root, quotes, text formatters) are removed.
+    The IDN setting is kept (see [field settings](#field-settings)).
   - Only absolute http(s) URLs are accepted; other values are saved as empty.
   - The database schema is unchanged; selectors on the URL (`embed%=youtube`, `embed=…`) work as before.
 - **Default cache time is 60 days** (before: 100 days). Only affects fields without a saved cache time.
@@ -224,6 +225,8 @@ are refreshed when the page is saved.
 `Fields` > `embed` > `Details`
 
 - **Cache time**: number of seconds the data is cached (default `5184000` = 60 days, `0` = no cache, not recommended).
+- **Internationalized domain names (IDN)**: allow URLs like `https://bücher.de/` (needs the PHP extension `intl` to fetch them).
+  The value of the URL field setting of 1.x fields is kept.
 
 `Fields` > `embed` > `Input`
 
