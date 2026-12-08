@@ -37,79 +37,44 @@ class GraphQLFieldtypeOembed extends WireData implements Module {
 
 	public static function getType(Field $field) {
 		if(self::$type instanceof ObjectType) return self::$type;
+
+		// property => GraphQL type; values are cast like in 1.x (missing values: '' / 0)
+		$string = fn($name) => ['type' => Type::string(), 'resolve' => fn($value) => (string) $value->get($name)];
+		$int = fn($name) => ['type' => Type::int(), 'resolve' => fn($value) => (int) $value->get($name)];
+
 		return self::$type = new ObjectType([
 			'name' => 'Oembed',
 			'fields' => [
 
-				'empty' => [
-					'type' => Type::boolean(),
-					'resolve' => function($value) { return (bool) $value->empty; }
-				],
+				'empty' => ['type' => Type::boolean(), 'resolve' => fn($value) => (bool) $value->empty],
 
-				'title' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->title; }
-				],
+				// 1.x
+				'title' => $string('title'),
+				'authorName' => $string('authorName'),
+				'authorUrl' => $string('authorUrl'),
+				'type' => $string('type'),
+				'height' => $int('height'),
+				'width' => $int('width'),
+				'providerName' => $string('providerName'),
+				'providerUrl' => $string('providerUrl'),
+				'thumbnailHeight' => $int('thumbnailHeight'),
+				'thumbnailWidth' => $int('thumbnailWidth'),
+				'thumbnailUrl' => $string('thumbnailUrl'),
+				'html' => $string('html'),
+				'url' => $string('url'),
 
-				'authorName' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->authorName; }
-				],
-
-				'authorUrl' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->authorUrl; }
-				],
-
-				'type' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->type; }
-				],
-
-				'height' => [
-					'type' => Type::int(),
-					'resolve' => function($value) { return (int) $value->height; }
-				],
-
-				'width' => [
-					'type' => Type::int(),
-					'resolve' => function($value) { return (int) $value->width; }
-				],
-
-				'providerName' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->providerName; }
-				],
-
-				'providerUrl' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->providerUrl; }
-				],
-
-				'thumbnailHeight' => [
-					'type' => Type::int(),
-					'resolve' => function($value) { return (int) $value->thumbnailHeight; }
-				],
-
-				'thumbnailWidth' => [
-					'type' => Type::int(),
-					'resolve' => function($value) { return (int) $value->thumbnailWidth; }
-				],
-
-				'thumbnailUrl' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->thumbnailUrl; }
-				],
-
-				'html' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->html; }
-				],
-
-				'url' => [
-					'type' => Type::string(),
-					'resolve' => function($value) { return (string) $value->url; }
-				],
+				// 2.0
+				'version' => $string('version'),
+				'cacheAge' => $int('cacheAge'),
+				'description' => $string('description'),
+				'ratio' => ['type' => Type::float(), 'resolve' => fn($value) => (float) $value->get('ratio')],
+				'image' => $string('image'),
+				'icon' => $string('icon'),
+				'favicon' => $string('favicon'),
+				'keywords' => ['type' => Type::listOf(Type::string()), 'resolve' => fn($value) => array_values((array) $value->get('keywords'))],
+				'publishedTime' => $string('publishedTime'),
+				'language' => $string('language'),
+				'license' => $string('license'),
 
 			],
 		]);

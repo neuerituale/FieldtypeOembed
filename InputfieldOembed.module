@@ -80,14 +80,24 @@ class InputfieldOembed extends InputfieldURL {
 			$e = function($key) use ($oembed) { return $this->sanitizer->entities((string) $oembed->get($key)); };
 
 			$out .= '<div class="InputfieldOembedPreview">';
-			if($oembed->has('thumbnailUrl')) $out .= "<img src='" . $e('thumbnailUrl') . "' width='150' alt='' />";
+
+			$image = $oembed->get('thumbnailUrl') ?: $oembed->get('image');
+			if($image) $out .= "<img src='" . $this->sanitizer->entities((string) $image) . "' width='150' alt='' />";
+
 			if($oembed->has('title')) $out .= '<h4>' . $e('title') . '</h4>';
 
+			if($oembed->has('description')) {
+				$description = $this->sanitizer->truncate((string) $oembed->get('description'), 200);
+				$out .= "<p class='InputfieldOembedDescription'>" . $this->sanitizer->entities($description) . '</p>';
+			}
+
 			$out .= '<ul>';
-				if($oembed->has('providerName')) $out .= '<li>' . __('Provider: ') . $e('providerName') . '</li>';
+				if($oembed->has('providerName')) {
+					$favicon = $oembed->has('favicon') ? "<img class='InputfieldOembedFavicon' src='" . $e('favicon') . "' width='16' height='16' alt='' /> " : '';
+					$out .= '<li>' . __('Provider: ') . $favicon . $e('providerName') . '</li>';
+				}
 				if($oembed->has('type')) $out .= '<li>' . __('Type: ') . $e('type') . '</li>';
 				if($oembed->has('authorName')) $out .= '<li>' . __('Author: ') . $e('authorName') . '</li>';
-
 			$out .= '</ul>';
 			$out .= '</div>';
 
