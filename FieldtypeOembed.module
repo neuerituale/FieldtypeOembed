@@ -10,6 +10,10 @@ namespace ProcessWire;
 
 use Embed\Embed;
 use Embed\Extractor;
+use Embed\Http\Crawler;
+use Embed\Http\CurlClient;
+use Embed\Http\UrlPolicy;
+use ProcessWire\FieldtypeOembed\CustomEndpointExtractor;
 use Throwable;
 
 
@@ -48,7 +52,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
-			'version' => 120,
+			'version' => 200,
 			'summary' => 'Collect and store Oembed Data',
 			'href' => 'https://github.com/neuerituale/FieldtypeOembed',
 			'icon' => 'globe',
@@ -73,7 +77,37 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	public function init() {
 		// find hook name and init lazy cron hook
 		$hookName = $this->timeFuncs[$this->cronSchedule] ?? false;
-		if($hookName) $this->addHook('LazyCron::' . $hookName, $this, 'refreshOembedData');
+		if($hookName) $this->addHook('LazyCron::' . $hookName, function(HookEvent $event) {
+			$this->refreshOembedData($event, (int) $this->refreshMax);
+		});
+	}
+
+	/**
+	 * Upgrade from 1.x: refresh all data with embed/embed, report the removed Essence provider config
+	 * @param int|string $fromVersion
+	 * @param int|string $toVersion
+	 */
+	public function ___upgrade($fromVersion, $toVersion) {
+
+		$from = $this->modules->formatVersion($fromVersion);
+		if(version_compare($from, '2.0.0', '>=')) return;
+
+		// let LazyCron refresh all entries (oldest first, limited by "Maximum pages per cron run")
+		$count = 0;
+		foreach($this->fields->findByType($this) as $field) {
+			$table = $this->database->escapeTable($field->getTable());
+			$count += (int) $this->database->exec("UPDATE `$table` SET expires=NOW() WHERE data!=''");
+		}
+		$this->message(sprintf($this->_('FieldtypeOembed 2.0: %d oembed entries are marked for refresh with embed/embed.'), $count));
+
+		// Essence custom providers are no longer supported
+		$config = $this->modules->getConfig($this);
+		if(!empty($config['customProviders'])) {
+			$this->log->save(self::refreshLog, 'Removed Essence customProviders config (2.0 upgrade): ' . $config['customProviders']);
+			unset($config['customProviders']);
+			$this->modules->saveConfig($this, $config);
+			$this->warning($this->_('FieldtypeOembed 2.0: The Essence "Custom Providers" setting was removed. Its value was written to the oembed-refresh log. Please configure custom oEmbed endpoints or adapters again, see README.'));
+		}
 	}
 
 	/**
@@ -390,10 +424,58 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 * @throws WireException if the library is not installed
 	 */
 	public function ___getEmbed(): Embed {
+
 		if($this->embed instanceof Embed) return $this->embed;
 		$this->loadLibrary();
-		$this->embed = new Embed();
+
+		// http client
+		$client = new CurlClient();
+		$timeout = max(1, (int) ($this->timeout ?: 10));
+		$clientSettings = ['timeout' => $timeout, 'connect_timeout' => min($timeout, 10)];
+		if(strlen((string) $this->userAgent)) $clientSettings['user_agent'] = (string) $this->userAgent;
+		$client->setSettings($clientSettings);
+
+		$crawler = new Crawler($client);
+		if($this->allowPrivateNetworks) $crawler->setUrlPolicy(UrlPolicy::default()->allowPrivateNetworks());
+
+		$embed = new Embed($crawler);
+
+		// provider settings
+		$settings = [
+			'facebook:token' => (string) $this->facebookToken,
+			'instagram:token' => (string) $this->instagramToken,
+			'twitter:token' => (string) $this->twitterToken,
+			'twitch:parent' => (string) ($this->twitchParent ?: $this->config->httpHost),
+		];
+		$settings = array_filter($settings, 'strlen');
+
+		$queryParameters = $this->getJsonConfig('oembedQueryParameters');
+		if(count($queryParameters)) $settings['oembed:query_parameters'] = $queryParameters;
+
+		// custom oEmbed endpoints: domain => endpoint
+		$endpoints = array_filter($this->getJsonConfig('customEndpoints'), fn($endpoint, $domain) => is_string($domain) && is_string($endpoint) && strlen($endpoint), ARRAY_FILTER_USE_BOTH);
+		if(count($endpoints)) {
+			require_once(__DIR__ . '/CustomEndpoint.php');
+			$settings[CustomEndpointExtractor::settingName] = $endpoints;
+			foreach(array_keys($endpoints) as $domain) {
+				$embed->getExtractorFactory()->addAdapter(strtolower($domain), CustomEndpointExtractor::class);
+			}
+		}
+
+		$embed->setSettings($settings);
+
+		$this->embed = $embed;
 		return $this->embed;
+	}
+
+	/**
+	 * Decode a JSON module setting
+	 * @param string $name
+	 * @return array Empty array if not set or invalid
+	 */
+	protected function getJsonConfig(string $name): array {
+		$value = json_decode((string) $this->get($name), true);
+		return is_array($value) ? $value : [];
 	}
 
 	/**

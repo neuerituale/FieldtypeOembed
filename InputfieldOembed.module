@@ -19,7 +19,7 @@ class InputfieldOembed extends InputfieldURL {
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
-			'version' => 120,
+			'version' => 200,
 			'summary' => 'Inputfield for FieldtypeOembed.',
 			'icon' => 'globe',
 			'requires' => ['FieldtypeOembed', 'PHP>=8.2.0'],
