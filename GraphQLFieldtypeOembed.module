@@ -25,7 +25,7 @@ class GraphQLFieldtypeOembed extends WireData implements Module {
 			'version' => 120,
 			'summary' => 'GraphQL support for FieldtypeOembed.',
 			'icon' => 'globe',
-			'requires' => ['FieldtypeOembed', 'PHP>=7.4.0']
+			'requires' => ['FieldtypeOembed', 'PHP>=8.2.0']
 		];
 	}
 

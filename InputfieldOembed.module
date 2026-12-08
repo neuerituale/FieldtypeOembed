@@ -22,7 +22,7 @@ class InputfieldOembed extends InputfieldURL {
 			'version' => 120,
 			'summary' => 'Inputfield for FieldtypeOembed.',
 			'icon' => 'globe',
-			'requires' => ['FieldtypeOembed', 'PHP>=7.4.0'],
+			'requires' => ['FieldtypeOembed', 'PHP>=8.2.0'],
 		];
 	}
 

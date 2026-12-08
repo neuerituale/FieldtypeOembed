@@ -15,8 +15,10 @@
     ],
     "minimum-stability": "beta",
     "require": {
+        "php": ">=8.2",
         "hari/pw-module": "~1.0",
-        "essence/essence": "^3.5"
+        "embed/embed": "^4.8",
+        "nyholm/psr7": "^1.8"
     },
     "config": {
         "allow-plugins": {

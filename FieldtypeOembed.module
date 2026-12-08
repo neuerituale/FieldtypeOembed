@@ -8,12 +8,9 @@
 
 namespace ProcessWire;
 
-// load vendors
-use Essence\Di\Container;
-use Essence\Essence;
-use Essence\Media;
-use Essence\Provider;
-use Exception;
+use Embed\Embed;
+use Embed\Extractor;
+use Throwable;
 
 
 /**
@@ -22,9 +19,9 @@ use Exception;
  * @method string wakeupValue(Page $page, Field $field, $value)
  * @method array sleepValue(Page $page, Field $field, $value)
  * @method Oembed formatValue(Page $page, Field $field, $value)
- * @method bool validateEssenceResult($essenceResult)
- * @method Essence getEssence($configuration = [])
- * @method array arrayMapKeys(array $array, callable $callable, array $options = [])
+ * @method Embed getEmbed()
+ * @method bool validateResult(Extractor $info)
+ * @method array mapInfo(Extractor $info)
  * @method array filterProps(array $out)
  * @method string markupValue(Page $page, Field $field, $value = null, $property = '')
  *
@@ -37,8 +34,8 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	const refreshLog = 'oembed-refresh';
 	const defaultCacheTime = 8640000;
 
-	private ?Essence $essence = null;
-	protected string $installEssenceMsg = '';
+	private ?Embed $embed = null;
+	protected string $installLibraryMsg = '';
 
 	/**
 	 * Oembed data of loaded/saved values: [fieldId => [url => data]]
@@ -56,20 +53,20 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 			'href' => 'https://github.com/neuerituale/FieldtypeOembed',
 			'icon' => 'globe',
 			'installs' => 'InputfieldOembed',
-			'requires' => ['PHP>=7.4.0']
+			'requires' => ['PHP>=8.2.0']
 		];
 	}
 
-	public function install(){
+	public function install(): void {
 		if(
-			!class_exists("\Essence\Essence") &&
+			!class_exists('\Embed\Embed') &&
 			!file_exists(__DIR__ . '/vendor/autoload.php')
-		) $this->warning($this->installEssenceMsg, Notice::allowMarkdown);
+		) $this->warning($this->installLibraryMsg, Notice::allowMarkdown);
 	}
 
 	public function __construct() {
 		require_once(__DIR__ . '/Oembed.php');
-		$this->installEssenceMsg = $this->_("Please install the Essence library via `composer install` in the FieldtypeOembed module directory.");
+		$this->installLibraryMsg = $this->_("Please install the embed/embed library via `composer install` in the FieldtypeOembed module directory.");
 		parent::__construct();
 	}
 
@@ -222,7 +219,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		try {
 			$oembedData = $this->fetch($value);
-		} catch(Exception $exception) {
+		} catch(Throwable $exception) {
 			$oembedData = [];
 			$this->log->save(self::refreshLog, "Error fetching $value: " . $exception->getMessage());
 		}
@@ -302,107 +299,111 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Fetch Data
-	 * @param $url
-	 * @return array
+	 * Fetch and map the data for a URL
+	 * @param string $url
+	 * @return array Empty array if nothing usable was found
+	 * @throws Throwable on network errors or blocked URLs
 	 */
 	public function fetch($url): array {
 
-		if(!strlen((string) $url)) return [];
+		$url = trim((string) $url);
+		if(!strlen($url)) return [];
 
-		/** @var Essence $essence */
-		$essence = $this->getEssence();
+		$info = $this->getEmbed()->get($url);
+		if(!$this->validateResult($info)) return [];
 
-		/** @var Media $embed */
-		$embed = $essence->extract($url);
-		if(!$this->validateEssenceResult($embed)) return [];
-
-		// get properties and rewrite keys (camelCase)
-		$props = $embed->filledProperties();
-		$props = $this->arrayMapKeys($props, [$this->sanitizer, 'camelCase']);
-		return $this->filterProps($props);
+		return $this->filterProps($this->mapInfo($info));
 	}
 
 	/**
-	 * Validate response (hookable)
-	 * @param $essenceResult
+	 * Is the result usable? (hookable)
+	 * embed/embed does not throw on HTTP errors, so the status code is checked here.
+	 * @param Extractor $info
 	 * @return bool
 	 */
-	public function ___validateEssenceResult($essenceResult): bool {
-		return (
-			$essenceResult instanceof Media &&
-			!empty($essenceResult->get('type'))
-		);
+	public function ___validateResult(Extractor $info): bool {
+
+		if($info->getResponse()->getStatusCode() >= 400) return false;
+
+		// embed code (oEmbed html, image, …)
+		if($info->code !== null) return true;
+
+		// oEmbed data without error
+		$oembed = $info->getOEmbed()->all();
+		if(count($oembed) && !isset($oembed['error'])) return true;
+
+		// OpenGraph / Twitter card
+		$metas = $info->getMetas();
+		return (bool) $metas->str('og:title', 'twitter:title');
 	}
 
 	/**
-	 * Get the essence instance
-	 * The instance is cached if no additional configuration is given.
-	 * @param array $configuration
-	 * @return Essence
-	 * @throws Exception
-	 */
-	public function ___getEssence($configuration = []): Essence {
-
-		$useCache = !count($configuration);
-		if($useCache && $this->essence instanceof Essence) return $this->essence;
-
-		// check global essence class and include autoload
-		if(!class_exists("\Essence\Essence")) {
-			if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new Exception($this->installEssenceMsg);
-			require_once(/*NoCompile*/__DIR__ . '/vendor/autoload.php');
-		}
-
-		// parse customProviders JSON and add to configuration array;
-		$customProviders = json_decode((string) $this->customProviders, true);
-		if(is_array($customProviders) && count($customProviders))
-			$configuration = array_merge($configuration, $this->makeCustomProvidersConfig($customProviders));
-
-		$essence = new Essence($configuration);
-		if($useCache) $this->essence = $essence;
-		return $essence;
-	}
-
-	/**
-	 * @param $customProviders
+	 * Map the embed/embed result to the stored properties (hookable)
+	 * Keys are kept compatible with 1.x; only scalar values (and string lists) are returned.
+	 * @param Extractor $info
 	 * @return array
 	 */
-	private function makeCustomProvidersConfig($customProviders): array {
+	public function ___mapInfo(Extractor $info): array {
 
-		$configuration = [];
-		$configuration['filters'] = [];
+		$oembed = $info->getOEmbed();
+		$code = $info->code;
+		$str = fn($value) => $value === null ? null : (string) $value;
 
-		foreach($customProviders as $key => $value) {
+		$type = $oembed->str('type');
+		if(!$type) $type = $code === null ? 'link' : (str_starts_with(ltrim($code->html), '<img') ? 'photo' : 'rich');
 
-			// skip existing configs
-			if(array_key_exists($key, $configuration)) continue;
+		$oembedThumbnail = $oembed->url('thumbnail_url');
 
-			try {
+		$data = [
+			'type' => $type,
+			'version' => $oembed->str('version'),
+			'url' => $str($info->url),
+			'title' => $info->title,
+			'description' => $info->description,
+			'authorName' => $info->authorName,
+			'authorUrl' => $str($info->authorUrl),
+			'providerName' => $info->providerName,
+			'providerUrl' => $str($info->providerUrl),
+			'cacheAge' => $oembed->int('cache_age'),
+			'thumbnailUrl' => $str($oembedThumbnail ?? $info->image),
+			'thumbnailWidth' => $oembedThumbnail ? $oembed->int('thumbnail_width') : null,
+			'thumbnailHeight' => $oembedThumbnail ? $oembed->int('thumbnail_height') : null,
+			'html' => $code?->html,
+			'width' => $code?->width,
+			'height' => $code?->height,
+			'ratio' => $code?->ratio,
+			'image' => $str($info->image),
+			'icon' => $str($info->icon),
+			'favicon' => $str($info->favicon),
+			'keywords' => array_values(array_filter(array_map('strval', $info->keywords))),
+			'publishedTime' => $info->publishedTime?->format(\DATE_ATOM),
+			'language' => $info->language,
+			'license' => $info->license,
+		];
 
-				// Add new provider
-				if(is_array($value)) {
-					$configuration[$key] = Container::unique(function(Container $C) use ($value) {
-						/** @var Provider\MetaTags|Provider\OEmbed|Provider $provider */
-						$provider = $C->get($value['class'] . 'Provider');
-						if(array_key_exists('endpoint', $value) && method_exists($provider, 'setEndpoint'))
-							$provider->setEndpoint($value['endpoint']);
-						return $provider;
-					});
+		return array_filter($data, fn($value) => $value !== null && $value !== '' && $value !== []);
+	}
 
-					$configuration['filters'][$key] = $value['filter'] ?? false;
-				}
+	/**
+	 * Get the Embed instance (hookable, e.g. to add adapters or detectors)
+	 * @return Embed
+	 * @throws WireException if the library is not installed
+	 */
+	public function ___getEmbed(): Embed {
+		if($this->embed instanceof Embed) return $this->embed;
+		$this->loadLibrary();
+		$this->embed = new Embed();
+		return $this->embed;
+	}
 
-				// Disabled provider
-				else {
-					$configuration['filters'][$key] = false;
-				}
-
-			} catch(Exception $e) { /* ignore */ }
-
-		}
-
-		return $configuration;
-
+	/**
+	 * Load embed/embed (globally installed or via the module's vendor directory)
+	 * @throws WireException
+	 */
+	protected function loadLibrary(): void {
+		if(class_exists('\Embed\Embed')) return;
+		if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new WireException($this->installLibraryMsg);
+		require_once(/*NoCompile*/__DIR__ . '/vendor/autoload.php');
 	}
 
 	/**
@@ -495,30 +496,6 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * array_map for the keys
-	 * @param array $array
-	 * @param callable $callable
-	 * @param array $options
-	 * @return array
-	 */
-	public function ___arrayMapKeys(array $array, callable $callable, array $options = []): array {
-
-		$options = array_merge([
-			'recursive' => false
-		], $options);
-
-		$out = [];
-		foreach ($array as $key => $value) {
-			$out[$callable($key, $options)] = (is_array($value) && $options['recursive'])
-				? $this->arrayMapKeys($value, $callable, $options)
-				: $value
-			;
-		}
-
-		return $out;
-	}
-
-	/**
 	 * Filter props for hooking
 	 * @param array $out
 	 * @return array
@@ -531,7 +508,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 * @param int $max Maximum number of pages to refresh per run (0 = unlimited)
 	 * @return void
 	 */
-	public function refreshOembedData($event = null, int $max = 0) {
+	public function refreshOembedData(?HookEvent $event = null, int $max = 0): void {
 		$counter = 0;
 		foreach(wire()->fields->findByType($this) as $field) {
 			$expiredPages = $this->pages->findMany("{$field->name}.expires<now, {$field->name}.expires>0, check_access=0, include=hidden, sort={$field->name}.expires");
@@ -548,7 +525,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 						self::refreshLog,
 						'Refresh Oembed Data From URL ' . $expiredPage->getUnformatted($field->name)
 					);
-				} catch(Exception $exception) {
+				} catch(Throwable $exception) {
 					wire()->log->save(
 						self::refreshLog,
 						'Error in field ' . $expiredPage->getUnformatted($field->name) . ': ' . $exception->getMessage()
