@@ -17,6 +17,8 @@ adds some processwire magic. It is inspired by Ryan's example module FieldtypeEv
 
 ## Requirements
 - PHP 8.2 or newer with the extensions `curl`, `dom`, `json` and `mbstring`
+- Recommended: PHP extension `intl`, so that internationalized domain names (e.g. `bücher.de`) can be checked
+  against local/private addresses (see *Allow private networks*)
 - ProcessWire 3
 - MySQL 5.7.8+ or MariaDB 10.2.7+ (JSON column)
 
