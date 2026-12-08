@@ -11,7 +11,7 @@ namespace ProcessWire;
 /**
  * Collects input for InputfieldOembed fields
  * @method string render()
- * @method string oembedPreview($oembed): string
+ * @method string oembedPreview(?Oembed $oembed = null)
  */
 
 class InputfieldOembed extends InputfieldURL {
@@ -19,10 +19,10 @@ class InputfieldOembed extends InputfieldURL {
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
-			'version' => 120,
+			'version' => 200,
 			'summary' => 'Inputfield for FieldtypeOembed.',
 			'icon' => 'globe',
-			'requires' => ['FieldtypeOembed', 'PHP>=7.4.0'],
+			'requires' => ['FieldtypeOembed', 'PHP>=8.2.0'],
 		];
 	}
 
@@ -49,7 +49,13 @@ class InputfieldOembed extends InputfieldURL {
 		) {
 			// format the inputfield value directly: custom fields of file/image fields use a placeholder page (issue #5)
 			$preview = $this->oembedPreview($fieldtype->type->formatValue($this->hasPage, $fieldtype, (string) $this->get('value')));
-			if($preview) {
+
+			if(!$fieldtype->type->isAllowedUrl((string) $this->get('value'))) {
+				$this->error($this->_('The domain of this URL is not allowed (module setting "Domains").'));
+				if($preview) $this->appendMarkup($preview);
+			}
+
+			elseif($preview) {
 				$this->appendMarkup($preview);
 			}
 
@@ -80,14 +86,24 @@ class InputfieldOembed extends InputfieldURL {
 			$e = function($key) use ($oembed) { return $this->sanitizer->entities((string) $oembed->get($key)); };
 
 			$out .= '<div class="InputfieldOembedPreview">';
-			if($oembed->has('thumbnailUrl')) $out .= "<img src='" . $e('thumbnailUrl') . "' width='150' alt='' />";
+
+			$image = $oembed->get('thumbnailUrl') ?: $oembed->get('image');
+			if($image) $out .= "<img src='" . $this->sanitizer->entities((string) $image) . "' width='150' alt='' />";
+
 			if($oembed->has('title')) $out .= '<h4>' . $e('title') . '</h4>';
 
+			if($oembed->has('description')) {
+				$description = $this->sanitizer->truncate((string) $oembed->get('description'), 200);
+				$out .= "<p class='InputfieldOembedDescription'>" . $this->sanitizer->entities($description) . '</p>';
+			}
+
 			$out .= '<ul>';
-				if($oembed->has('providerName')) $out .= '<li>' . __('Provider: ') . $e('providerName') . '</li>';
+				if($oembed->has('providerName')) {
+					$favicon = $oembed->has('favicon') ? "<img class='InputfieldOembedFavicon' src='" . $e('favicon') . "' width='16' height='16' alt='' /> " : '';
+					$out .= '<li>' . __('Provider: ') . $favicon . $e('providerName') . '</li>';
+				}
 				if($oembed->has('type')) $out .= '<li>' . __('Type: ') . $e('type') . '</li>';
 				if($oembed->has('authorName')) $out .= '<li>' . __('Author: ') . $e('authorName') . '</li>';
-
 			$out .= '</ul>';
 			$out .= '</div>';
 

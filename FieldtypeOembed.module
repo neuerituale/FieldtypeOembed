@@ -8,12 +8,13 @@
 
 namespace ProcessWire;
 
-// load vendors
-use Essence\Di\Container;
-use Essence\Essence;
-use Essence\Media;
-use Essence\Provider;
-use Exception;
+use Embed\Embed;
+use Embed\Extractor;
+use Embed\Http\Crawler;
+use Embed\Http\CurlClient;
+use Embed\Http\UrlPolicy;
+use ProcessWire\FieldtypeOembed\CustomEndpointExtractor;
+use Throwable;
 
 
 /**
@@ -22,22 +23,27 @@ use Exception;
  * @method string wakeupValue(Page $page, Field $field, $value)
  * @method array sleepValue(Page $page, Field $field, $value)
  * @method Oembed formatValue(Page $page, Field $field, $value)
- * @method bool validateEssenceResult($essenceResult)
- * @method Essence getEssence($configuration = [])
- * @method array arrayMapKeys(array $array, callable $callable, array $options = [])
+ * @method Embed createEmbed()
+ * @method bool isAllowedUrl(string $url)
+ * @method bool validateResult(Extractor $info)
+ * @method array mapInfo(Extractor $info)
  * @method array filterProps(array $out)
+ * @method string markupValue(Page $page, Field $field, $value = null, $property = '')
  *
  * @package ProcessWire
  */
 
-class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule {
+class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
+
+	/** Name of the settings array in $config (site/config.php), e.g. for access tokens */
+	const configName = 'FieldtypeOembed';
 
 	const MysqlDatetimeFormat = 'Y-m-d H:i:s';
 	const refreshLog = 'oembed-refresh';
-	const defaultCacheTime = 8640000;
+	const defaultCacheTime = 5184000; // 60 days
 
-	private ?Essence $essence = null;
-	protected string $installEssenceMsg = '';
+	private ?Embed $embed = null;
+	protected string $installLibraryMsg = '';
 
 	/**
 	 * Oembed data of loaded/saved values: [fieldId => [url => data]]
@@ -50,32 +56,84 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
-			'version' => 120,
+			'version' => 200,
 			'summary' => 'Collect and store Oembed Data',
 			'href' => 'https://github.com/neuerituale/FieldtypeOembed',
 			'icon' => 'globe',
 			'installs' => 'InputfieldOembed',
-			'requires' => ['PHP>=7.4.0']
+			'requires' => ['PHP>=8.2.0']
 		];
 	}
 
-	public function install(){
+	public function install(): void {
 		if(
-			!class_exists("\Essence\Essence") &&
+			!class_exists('\Embed\Embed') &&
 			!file_exists(__DIR__ . '/vendor/autoload.php')
-		) $this->warning($this->installEssenceMsg, Notice::allowMarkdown);
+		) $this->warning($this->installLibraryMsg, Notice::allowMarkdown);
 	}
 
 	public function __construct() {
 		require_once(__DIR__ . '/Oembed.php');
-		$this->installEssenceMsg = $this->_("Please install the Essence library via `composer install` in the FieldtypeOembed module directory.");
+		$this->installLibraryMsg = $this->_("Please install the embed/embed library via `composer install` in the FieldtypeOembed module directory.");
 		parent::__construct();
 	}
 
 	public function init() {
 		// find hook name and init lazy cron hook
 		$hookName = $this->timeFuncs[$this->cronSchedule] ?? false;
-		if($hookName) $this->addHook('LazyCron::' . $hookName, $this, 'refreshOembedData');
+		if($hookName) $this->addHook('LazyCron::' . $hookName, function(HookEvent $event) {
+			$this->refreshOembedData($event, (int) $this->refreshMax);
+		});
+
+		// a field changed to this type keeps its URLs: let LazyCron fetch the data
+		$this->addHookAfter('Fields::changedType', $this, 'hookFieldChangedType');
+	}
+
+	/**
+	 * After a field was changed to FieldtypeOembed (e.g. from FieldtypeURL), mark its entries for refresh
+	 * @param HookEvent $event
+	 */
+	public function hookFieldChangedType(HookEvent $event): void {
+		/** @var Field $field */
+		[$field, $fromType, $toType] = $event->arguments();
+		if(!$toType instanceof FieldtypeOembed || $fromType instanceof FieldtypeOembed) return;
+		$count = $this->expireEntries($field);
+		if($count) $this->message(sprintf($this->_('%1$d entries of field %2$s are marked for fetching oembed data.'), $count, $field->name));
+	}
+
+	/**
+	 * Mark all entries with a URL as expired, so that refreshOembedData() fetches them again
+	 * @param Field $field
+	 * @return int Number of entries
+	 */
+	public function expireEntries(Field $field): int {
+		$table = $this->database->escapeTable($field->getTable());
+		return (int) $this->database->exec("UPDATE `$table` SET expires=NOW() WHERE data!=''");
+	}
+
+	/**
+	 * Upgrade from 1.x: refresh all data with embed/embed, report the removed Essence provider config
+	 * @param int|string $fromVersion
+	 * @param int|string $toVersion
+	 */
+	public function ___upgrade($fromVersion, $toVersion) {
+
+		$from = $this->modules->formatVersion($fromVersion);
+		if(version_compare($from, '2.0.0', '>=')) return;
+
+		// let LazyCron refresh all entries (oldest first, limited by "Maximum pages per cron run")
+		$count = 0;
+		foreach($this->fields->findByType($this) as $field) $count += $this->expireEntries($field);
+		$this->message(sprintf($this->_('FieldtypeOembed 2.0: %d oembed entries are marked for refresh with embed/embed.'), $count));
+
+		// Essence custom providers are no longer supported
+		$config = $this->modules->getConfig($this);
+		if(!empty($config['customProviders'])) {
+			$this->log->save(self::refreshLog, 'Removed Essence customProviders config (2.0 upgrade): ' . $config['customProviders']);
+			unset($config['customProviders']);
+			$this->modules->saveConfig($this, $config);
+			$this->warning($this->_('FieldtypeOembed 2.0: The Essence "Custom Providers" setting was removed. Its value was written to the oembed-refresh log. Please configure custom oEmbed endpoints or adapters again, see README.'));
+		}
 	}
 
 	/**
@@ -86,6 +144,13 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 */
 	public function getDatabaseSchema(Field $field): array {
 		$schema = parent::getDatabaseSchema($field);
+
+		// URL column, identical to FieldtypeText/FieldtypeURL (fields created with 1.x keep working)
+		$len = $this->database->getMaxIndexLength();
+		$schema['data'] = 'text NOT NULL';
+		$schema['keys']['data_exact'] = "KEY `data_exact` (`data`($len))";
+		$schema['keys']['data'] = 'FULLTEXT KEY `data` (`data`)';
+
 		$schema['oembed'] = 'JSON';
 		$schema['expires'] = 'DATETIME DEFAULT NULL';
 		return $schema;
@@ -102,9 +167,9 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 
 		/** @var InputfieldURL $inputfield */
 		$inputfield = $this->modules->get('InputfieldOembed');
-		$inputfield->set('noRelative', $field->get('noRelative'));
-		$inputfield->set('addRoot', $field->get('addRoot'));
-		$inputfield->set('cacheTime', $field->get('cacheTime'));
+		$inputfield->set('noRelative', 1); // only absolute URLs
+		$inputfield->set('addRoot', 0);
+		$inputfield->set('allowIDN', $field->get('allowIDN') ? 1 : 0);
 
 		return $inputfield;
 	}
@@ -136,15 +201,52 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	}
 
 	/**
-	 * Sanitize value (URL string). Oembed objects are converted to their URL.
+	 * Sanitize value: absolute http(s) URL string. Oembed objects are converted to their URL.
 	 * @param Page $page
 	 * @param Field $field
 	 * @param string|Oembed $value
 	 * @return string
 	 */
-	public function sanitizeValue(Page $page, Field $field, $value) {
+	public function sanitizeValue(Page $page, Field $field, $value): string {
 		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
-		return parent::sanitizeValue($page, $field, $value);
+		if(!is_string($value) || !strlen(trim($value))) return '';
+		return $this->sanitizer->httpUrl(trim($value), ['allowIDN' => (bool) $field->get('allowIDN')]);
+	}
+
+	/**
+	 * Fieldtypes a field of this type can be changed to (keeps the URL in `data`)
+	 * @param Field $field
+	 * @return Fieldtypes
+	 */
+	public function ___getCompatibleFieldtypes(Field $field): Fieldtypes {
+		$fieldtypes = $this->wire(new Fieldtypes());
+		foreach(['FieldtypeURL', 'FieldtypeText', 'FieldtypeTextarea'] as $name) {
+			$fieldtype = $this->wire()->fieldtypes->get($name);
+			if($fieldtype) $fieldtypes->add($fieldtype);
+		}
+		return $fieldtypes;
+	}
+
+	/**
+	 * Markup for admin listings (e.g. Lister): linked title instead of the embed html
+	 * @param Page $page
+	 * @param Field $field
+	 * @param string|Oembed|null $value
+	 * @param string $property
+	 * @return string
+	 */
+	public function ___markupValue(Page $page, Field $field, $value = null, $property = ''): string {
+
+		if($value === null) $value = $page->getUnformatted($field->name);
+		$oembed = $value instanceof Oembed ? $value : null;
+		$url = $oembed ? (string) $oembed->get('url') : $this->sanitizeValue($page, $field, $value);
+		if(!$oembed) $oembed = $this->formatValue($page, $field, $url);
+
+		$e = function($str) { return $this->sanitizer->entities((string) $str); };
+		if(strlen($property)) return $e($oembed->get($property));
+		if(!strlen($url)) return '';
+
+		return "<a href='{$e($url)}'>" . $e($oembed->get('title') ?: $url) . "</a>";
 	}
 
 	/**
@@ -176,15 +278,19 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
 		$value = (string) $value;
 
+		$allowed = !strlen($value) || $this->isAllowedUrl($value);
+
 		try {
-			$oembedData = $this->fetch($value);
-		} catch(Exception $exception) {
+			$oembedData = $allowed && strlen($value) ? $this->fetchAllowed($value) : [];
+		} catch(Throwable $exception) {
 			$oembedData = [];
 			$this->log->save(self::refreshLog, "Error fetching $value: " . $exception->getMessage());
 		}
 
+		if(!$allowed) $this->log->save(self::refreshLog, "Domain not allowed: $value");
+
 		// keep previous data if the fetch failed (e.g. provider temporarily unavailable) and the URL is unchanged
-		if(!count($oembedData) && strlen($value)) {
+		if(!count($oembedData) && strlen($value) && $allowed) {
 			$previous = $this->getOembedData($field, $value);
 			if(is_array($previous) && count($previous)) {
 				$oembedData = $previous;
@@ -258,107 +364,287 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	}
 
 	/**
-	 * Fetch Data
-	 * @param $url
-	 * @return array
+	 * Fetch and map the data for a URL
+	 * @param string $url
+	 * @return array Empty array if nothing usable was found
+	 * @throws Throwable on network errors or blocked URLs
 	 */
 	public function fetch($url): array {
-
-		if(!strlen((string) $url)) return [];
-
-		/** @var Essence $essence */
-		$essence = $this->getEssence();
-
-		/** @var Media $embed */
-		$embed = $essence->extract($url);
-		if(!$this->validateEssenceResult($embed)) return [];
-
-		// get properties and rewrite keys (camelCase)
-		$props = $embed->filledProperties();
-		$props = $this->arrayMapKeys($props, [$this->sanitizer, 'camelCase']);
-		return $this->filterProps($props);
+		$url = trim((string) $url);
+		if(!strlen($url) || !$this->isAllowedUrl($url)) return [];
+		return $this->fetchAllowed($url);
 	}
 
 	/**
-	 * Validate response (hookable)
-	 * @param $essenceResult
+	 * Fetch and map the data for a URL that was already checked by isAllowedUrl()
+	 * @param string $url
+	 * @return array Empty array if nothing usable was found
+	 * @throws Throwable on network errors or blocked URLs
+	 */
+	protected function fetchAllowed(string $url): array {
+
+		$info = $this->getEmbed()->get($this->idnToAscii($url));
+		if(!$this->validateResult($info)) return [];
+
+		return $this->filterProps($this->mapInfo($info));
+	}
+
+	/**
+	 * Convert an internationalized domain name to punycode (`bücher.de` → `xn--bcher-kva.de`): curl can't fetch IDNs
+	 * Requires the PHP extension intl, otherwise the URL is returned unchanged.
+	 * @param string $url
+	 * @return string
+	 */
+	public function idnToAscii(string $url): string {
+		$host = (string) parse_url($url, PHP_URL_HOST);
+		if(!strlen($host) || !preg_match('/[^\x20-\x7e]/', $host) || !function_exists('idn_to_ascii')) return $url;
+		$ascii = idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+		if(!is_string($ascii) || !strlen($ascii)) return $url;
+		$pos = strpos($url, $host);
+		return $pos === false ? $url : substr_replace($url, $ascii, $pos, strlen($host));
+	}
+
+	/**
+	 * Is the result usable? (hookable)
+	 * embed/embed does not throw on HTTP errors, so the status code is checked here.
+	 * @param Extractor $info
 	 * @return bool
 	 */
-	public function ___validateEssenceResult($essenceResult): bool {
-		return (
-			$essenceResult instanceof Media &&
-			!empty($essenceResult->get('type'))
-		);
+	public function ___validateResult(Extractor $info): bool {
+
+		if($info->getResponse()->getStatusCode() >= 400) return false;
+
+		// embed code (oEmbed html, image, …)
+		if($info->code !== null) return true;
+
+		// oEmbed data without error
+		$oembed = $info->getOEmbed()->all();
+		if(count($oembed) && !isset($oembed['error'])) return true;
+
+		// OpenGraph / Twitter card
+		$metas = $info->getMetas();
+		return (bool) $metas->str('og:title', 'twitter:title');
 	}
 
 	/**
-	 * Get the essence instance
-	 * The instance is cached if no additional configuration is given.
-	 * @param array $configuration
-	 * @return Essence
-	 * @throws Exception
-	 */
-	public function ___getEssence($configuration = []): Essence {
-
-		$useCache = !count($configuration);
-		if($useCache && $this->essence instanceof Essence) return $this->essence;
-
-		// check global essence class and include autoload
-		if(!class_exists("\Essence\Essence")) {
-			if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new Exception($this->installEssenceMsg);
-			require_once(/*NoCompile*/__DIR__ . '/vendor/autoload.php');
-		}
-
-		// parse customProviders JSON and add to configuration array;
-		$customProviders = json_decode((string) $this->customProviders, true);
-		if(is_array($customProviders) && count($customProviders))
-			$configuration = array_merge($configuration, $this->makeCustomProvidersConfig($customProviders));
-
-		$essence = new Essence($configuration);
-		if($useCache) $this->essence = $essence;
-		return $essence;
-	}
-
-	/**
-	 * @param $customProviders
+	 * Map the embed/embed result to the stored properties (hookable)
+	 * Keys are kept compatible with 1.x; only scalar values (and string lists) are returned.
+	 * @param Extractor $info
 	 * @return array
 	 */
-	private function makeCustomProvidersConfig($customProviders): array {
+	public function ___mapInfo(Extractor $info): array {
 
-		$configuration = [];
-		$configuration['filters'] = [];
+		$oembed = $info->getOEmbed();
+		$code = $info->code;
+		$str = fn($value) => $value === null ? null : (string) $value;
 
-		foreach($customProviders as $key => $value) {
+		$type = $oembed->str('type');
+		if(!$type) $type = $code === null ? 'link' : (str_starts_with(ltrim($code->html), '<img') ? 'photo' : 'rich');
 
-			// skip existing configs
-			if(array_key_exists($key, $configuration)) continue;
+		$oembedThumbnail = $oembed->url('thumbnail_url');
 
-			try {
+		$data = [
+			'type' => $type,
+			'version' => $oembed->str('version'),
+			'url' => $str($info->url),
+			'title' => $info->title,
+			'description' => $info->description,
+			'authorName' => $info->authorName,
+			'authorUrl' => $str($info->authorUrl),
+			'providerName' => $info->providerName,
+			'providerUrl' => $str($info->providerUrl),
+			'cacheAge' => $oembed->int('cache_age'),
+			'thumbnailUrl' => $str($oembedThumbnail ?? $info->image),
+			'thumbnailWidth' => $oembedThumbnail ? $oembed->int('thumbnail_width') : null,
+			'thumbnailHeight' => $oembedThumbnail ? $oembed->int('thumbnail_height') : null,
+			'html' => $code?->html,
+			'width' => $code?->width,
+			'height' => $code?->height,
+			'ratio' => $code?->ratio,
+			'image' => $str($info->image),
+			'icon' => $str($info->icon),
+			'favicon' => $str($info->favicon),
+			'keywords' => array_values(array_filter(array_map('strval', $info->keywords))),
+			'publishedTime' => $info->publishedTime?->format(\DATE_ATOM),
+			'language' => $info->language,
+			'license' => $info->license,
+		];
 
-				// Add new provider
-				if(is_array($value)) {
-					$configuration[$key] = Container::unique(function(Container $C) use ($value) {
-						/** @var Provider\MetaTags|Provider\OEmbed|Provider $provider */
-						$provider = $C->get($value['class'] . 'Provider');
-						if(array_key_exists('endpoint', $value) && method_exists($provider, 'setEndpoint'))
-							$provider->setEndpoint($value['endpoint']);
-						return $provider;
-					});
+		return array_filter($data, fn($value) => $value !== null && $value !== '' && $value !== []);
+	}
 
-					$configuration['filters'][$key] = $value['filter'] ?? false;
-				}
+	/**
+	 * embed/embed instance, created once per request by createEmbed()
+	 * @return Embed
+	 * @throws WireException if embed/embed is not installed
+	 */
+	public function getEmbed(): Embed {
+		return $this->embed ??= $this->createEmbed();
+	}
 
-				// Disabled provider
-				else {
-					$configuration['filters'][$key] = false;
-				}
+	/**
+	 * Create the embed/embed instance (hookable, called once per request)
+	 * Hook after it to add adapters, detectors, settings or HTTP headers.
+	 * @return Embed
+	 * @throws WireException if embed/embed is not installed
+	 */
+	public function ___createEmbed(): Embed {
 
-			} catch(Exception $e) { /* ignore */ }
+		$this->loadLibrary();
 
+		// http client
+		$client = new CurlClient();
+		$timeout = max(1, (int) ($this->timeout ?: 10));
+		$clientSettings = ['timeout' => $timeout, 'connect_timeout' => min($timeout, 10)];
+		if(strlen((string) $this->userAgent)) $clientSettings['user_agent'] = (string) $this->userAgent;
+		$client->setSettings($clientSettings);
+
+		$crawler = new Crawler($client);
+		if($this->allowPrivateNetworks) $crawler->setUrlPolicy(UrlPolicy::default()->allowPrivateNetworks());
+
+		$embed = new Embed($crawler);
+
+		// provider settings
+		$settings = [
+			'facebook:token' => $this->getConfigSetting('facebookToken'),
+			'instagram:token' => $this->getConfigSetting('instagramToken'),
+			'twitter:token' => $this->getConfigSetting('twitterToken'),
+			'twitch:parent' => $this->getConfigSetting('twitchParent') ?: (string) $this->config->httpHost,
+		];
+		$settings = array_filter($settings, 'strlen');
+
+		$queryParameters = $this->getJsonConfig('oembedQueryParameters');
+		if(count($queryParameters)) $settings['oembed:query_parameters'] = $queryParameters;
+
+		// custom oEmbed endpoints: domain => endpoint
+		$endpoints = $this->getCustomEndpoints();
+		if(count($endpoints)) {
+			require_once(__DIR__ . '/CustomEndpoint.php');
+			$settings[CustomEndpointExtractor::settingName] = $endpoints;
+			// before the built-in adapters: they match subdomains too (adapter youtube.com would win over music.youtube.com)
+			$adapters = array_fill_keys(array_keys($endpoints), CustomEndpointExtractor::class);
+			(fn() => $this->adapters = $adapters + $this->adapters)->call($embed->getExtractorFactory());
 		}
 
-		return $configuration;
+		$embed->setSettings($settings);
 
+		return $embed;
+	}
+
+	/**
+	 * Setting from $config (site/config.php), not stored in the database, e.g. access tokens or values per environment:
+	 * `$config->FieldtypeOembed = ['facebookToken' => '…', 'instagramToken' => '…', 'twitterToken' => '…', 'twitchParent' => '…'];`
+	 * @param string $name facebookToken, instagramToken, twitterToken or twitchParent
+	 * @return string Empty string if not set
+	 */
+	public function getConfigSetting(string $name): string {
+		$settings = $this->wire()->config->get(self::configName);
+		return is_array($settings) && is_scalar($settings[$name] ?? null) ? trim((string) $settings[$name]) : '';
+	}
+
+	/**
+	 * Is the URL allowed by the module settings "Domains"? (hookable)
+	 * Domains match exactly or as subdomain, e.g. `youtube.com` matches `www.youtube.com`.
+	 * @param string $url
+	 * @return bool
+	 */
+	public function ___isAllowedUrl(string $url): bool {
+		$mode = (string) $this->get('domainMode');
+		if($mode !== 'allow' && $mode !== 'block') return true;
+
+		$host = strtolower((string) parse_url($url, PHP_URL_HOST));
+		if(!strlen($host)) return false;
+
+		$listed = false;
+		foreach($this->getDomainList() as $domain) {
+			if($host === $domain || str_ends_with($host, ".$domain")) { $listed = true; break; }
+		}
+
+		return $mode === 'allow' ? $listed : !$listed;
+	}
+
+	/**
+	 * Domains of the module setting "Domains", normalized (lowercase, without scheme, path, `www.` and `*.`)
+	 * @return string[]
+	 */
+	public function getDomainList(): array {
+		$domains = [];
+		foreach(preg_split('/[\s,]+/', (string) $this->get('domains')) as $domain) {
+			$domain = $this->normalizeDomain($domain);
+			if(strlen($domain)) $domains[$domain] = $domain;
+		}
+		return array_values($domains);
+	}
+
+	/**
+	 * Custom oEmbed endpoints of the module settings: normalized domain => endpoint, longest domain first
+	 * @return array<string, string>
+	 */
+	public function getCustomEndpoints(): array {
+		$endpoints = [];
+		foreach($this->getJsonConfig('customEndpoints') as $domain => $endpoint) {
+			$domain = $this->normalizeDomain((string) $domain);
+			if(strlen($domain) && is_string($endpoint) && strlen(trim($endpoint))) $endpoints[$domain] = trim($endpoint);
+		}
+		uksort($endpoints, fn($a, $b) => strlen($b) <=> strlen($a));
+		return $endpoints;
+	}
+
+	/**
+	 * Domain without scheme, path, port, `www.` and `*.`, lowercase
+	 * @param string $domain e.g. `https://www.Example.com/path`
+	 * @return string e.g. `example.com`
+	 */
+	public function normalizeDomain(string $domain): string {
+		$domain = strtolower(trim($domain));
+		$domain = preg_replace('~^[a-z][a-z0-9+.-]*://~', '', $domain);
+		$domain = preg_replace('~[/?#:].*$~', '', $domain);
+		return (string) preg_replace('~^(\*\.|www\.|\.)+~', '', $domain);
+	}
+
+	/**
+	 * Providers known to the installed embed/embed version
+	 * @return array{adapters: string[], oembed: string[]} Domains with an adapter and domains of the bundled oEmbed endpoints
+	 * @throws WireException
+	 */
+	public function getKnownProviders(): array {
+		$this->loadLibrary();
+
+		$adapters = (fn() => $this->adapters)->call(new \Embed\ExtractorFactory());
+		$adapters = array_keys($adapters);
+		sort($adapters);
+
+		$oembed = [];
+		$file = dirname((new \ReflectionClass(Embed::class))->getFileName()) . '/resources/oembed.php';
+		$endpoints = is_file($file) ? require($file) : [];
+		foreach(array_keys($endpoints) as $endpoint) {
+			$host = strtolower((string) parse_url($endpoint, PHP_URL_HOST));
+			$host = preg_replace('~^(www|api|embed|oembed|publish)\.~', '', $host);
+			if(strlen($host)) $oembed[$host] = $host;
+		}
+		sort($oembed);
+
+		return ['adapters' => $adapters, 'oembed' => array_values($oembed)];
+	}
+
+	/**
+	 * Decode a JSON module setting
+	 * @param string $name
+	 * @return array Empty array if not set or invalid
+	 */
+	protected function getJsonConfig(string $name): array {
+		$value = json_decode((string) $this->get($name), true);
+		return is_array($value) ? $value : [];
+	}
+
+	/**
+	 * Load embed/embed (globally installed or via the module's vendor directory)
+	 * @throws WireException
+	 */
+	protected function loadLibrary(): void {
+		if(class_exists('\Embed\Embed')) return;
+		if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new WireException($this->installLibraryMsg);
+		require_once(/*NoCompile*/__DIR__ . '/vendor/autoload.php');
 	}
 
 	/**
@@ -373,7 +659,12 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 */
 	public function getMatchQuery($query, $table, $subfield, $operator, $value) {
 
-		if($subfield === 'data') return parent::getMatchQuery($query, $table, $subfield, $operator, $value);
+		// URL (data column): same matching as text fields, incl. %=, *=, ~=
+		if($subfield === 'data' || $subfield === '') {
+			$fulltext = new DatabaseQuerySelectFulltext($query);
+			$fulltext->match($table, 'data', $operator, $value);
+			return $query;
+		}
 
 		$database = $this->database;
 		if(!$database->isOperator($operator, WireDatabasePDO::operatorTypeComparison)) {
@@ -424,7 +715,6 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	public function ___getConfigInputfields(Field $field): InputfieldWrapper {
 
 		// defaults
-		if(is_null($field->get('noRelative'))) $field->set('noRelative', 1);
 		if(is_null($field->get('cacheTime'))) $field->set('cacheTime', self::defaultCacheTime);
 
 		$inputfields = parent::___getConfigInputfields($field);
@@ -432,50 +722,36 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 		/** @var InputfieldInteger $f */
 		$f = $this->modules->get('InputfieldInteger');
 		$f->attr('name', 'cacheTime');
-		$f->label = $this->_('Cachetime');
-		$f->columnWidth = 33;
-		$f->description = sprintf(
-			$this->_('The number of seconds an API response should be cached for. The default cache time is %1$s (%2$s days). %3$s means no cache (not recommended).'),
+		$f->label = $this->_('Cache time');
+		$f->size = 0;
+		$f->description = $this->_('The number of seconds an API response should be cached for.');
+		$f->notes = sprintf(
+			$this->_('Default is %1$s (%2$s days). %3$s means no cache (not recommended).'),
 			'`' . self::defaultCacheTime . '`',
-			'100',
+			round(self::defaultCacheTime / 86400, 2), // days, e.g. 60 or 0.01
 			'`0`'
 		);
 		$f->value = $field->get('cacheTime');
+		$f->columnWidth = 50;
 
-		// add before noRelative and hide noRelative field
-		$noRelative = $inputfields->get('noRelative');
-		if($noRelative) {
-			$inputfields->insertBefore($f, $noRelative);
-			$noRelative->collapsed = Inputfield::collapsedHidden;
-		} else {
-			$inputfields->add($f);
-		}
+		$inputfields->add($f);
+
+		// same setting name as FieldtypeURL, so the value of 1.x fields is kept
+		/** @var InputfieldRadios $f */
+		$f = $this->modules->get('InputfieldRadios');
+		$f->attr('name', 'allowIDN');
+		$f->label = $this->_('Allow internationalized domain names (IDN)?');
+		$f->addOption(1, $this->_('Yes'));
+		$f->addOption(0, $this->_('No'));
+		$f->optionColumns = 1;
+		$f->description = $this->_('Allows URLs with non-ASCII domain names like `https://bücher.de/`.');
+		$f->notes = $this->_('Default is no. Domains in punycode like `xn--bcher-kva.de` always work. Fetching requires the PHP extension intl.');
+		$f->attr('value', $field->get('allowIDN') ? 1 : 0);
+		$f->columnWidth = 50;
+
+		$inputfields->add($f);
 
 		return $inputfields;
-	}
-
-	/**
-	 * array_map for the keys
-	 * @param array $array
-	 * @param callable $callable
-	 * @param array $options
-	 * @return array
-	 */
-	public function ___arrayMapKeys(array $array, callable $callable, array $options = []): array {
-
-		$options = array_merge([
-			'recursive' => false
-		], $options);
-
-		$out = [];
-		foreach ($array as $key => $value) {
-			$out[$callable($key, $options)] = (is_array($value) && $options['recursive'])
-				? $this->arrayMapKeys($value, $callable, $options)
-				: $value
-			;
-		}
-
-		return $out;
 	}
 
 	/**
@@ -491,10 +767,10 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 	 * @param int $max Maximum number of pages to refresh per run (0 = unlimited)
 	 * @return void
 	 */
-	public function refreshOembedData($event = null, int $max = 0) {
+	public function refreshOembedData(?HookEvent $event = null, int $max = 0): void {
 		$counter = 0;
 		foreach(wire()->fields->findByType($this) as $field) {
-			$expiredPages = $this->pages->findMany("{$field->name}.expires<now, {$field->name}.expires>0, check_access=0, include=hidden, sort={$field->name}.expires");
+			$expiredPages = $this->pages->findMany("{$field->name}.expires<=now, {$field->name}.expires>0, check_access=0, include=hidden, sort={$field->name}.expires");
 			foreach($expiredPages as $expiredPage) {
 
 				// stop after $max refreshes (across all fields)
@@ -508,7 +784,7 @@ class FieldtypeOembed extends FieldtypeURL implements Module, ConfigurableModule
 						self::refreshLog,
 						'Refresh Oembed Data From URL ' . $expiredPage->getUnformatted($field->name)
 					);
-				} catch(Exception $exception) {
+				} catch(Throwable $exception) {
 					wire()->log->save(
 						self::refreshLog,
 						'Error in field ' . $expiredPage->getUnformatted($field->name) . ': ' . $exception->getMessage()

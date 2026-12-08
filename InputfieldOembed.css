@@ -22,12 +22,23 @@
 	margin: 10px 0!important;
 }
 
-.InputfieldOembed .InputfieldOembedPreview img {
+.InputfieldOembed .InputfieldOembedPreview > img {
 	float: left;
 	width: 150px;
 }
 
-.InputfieldOembed .InputfieldOembedPreview img ~ * {
+.InputfieldOembed .InputfieldOembedPreview .InputfieldOembedDescription {
+	color: #6c8dae;
+}
+
+.InputfieldOembed .InputfieldOembedPreview .InputfieldOembedFavicon {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	vertical-align: -3px;
+}
+
+.InputfieldOembed .InputfieldOembedPreview > img ~ * {
 	padding-left: 180px;
 }
 
