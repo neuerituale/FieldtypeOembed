@@ -719,13 +719,15 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		$inputfields->add($f);
 
 		// same setting name as FieldtypeURL, so the value of 1.x fields is kept
-		/** @var InputfieldCheckbox $f */
-		$f = $this->modules->get('InputfieldCheckbox');
+		/** @var InputfieldRadios $f */
+		$f = $this->modules->get('InputfieldRadios');
 		$f->attr('name', 'allowIDN');
-		$f->label = $this->_('Internationalized domain names (IDN)');
-		$f->checkboxLabel = $this->_('Allow non-ASCII domain names');
+		$f->label = $this->_('Allow internationalized domain names (IDN)?');
+		$f->addOption(1, $this->_('Yes'));
+		$f->addOption(0, $this->_('No'));
+		$f->optionColumns = 1;
 		$f->description = $this->_('E.g. `https://bücher.de/`. Without this setting such URLs are not accepted (domains in punycode like `xn--bcher-kva.de` always work). Fetching requires the PHP extension intl.');
-		$f->attr('checked', $field->get('allowIDN') ? 'checked' : '');
+		$f->attr('value', $field->get('allowIDN') ? 1 : 0);
 		$f->columnWidth = 50;
 
 		$inputfields->add($f);
