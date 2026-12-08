@@ -49,8 +49,9 @@ Version 2.0 replaces the unmaintained [Essence](https://github.com/essence/essen
    - marks all stored oembed entries as expired, so LazyCron fetches them again with embed/embed
      (oldest first, limited by *Maximum pages per cron run*),
    - removes the Essence setting *Custom Providers*. Its old value is written to the `oembed-refresh` log.
-4. Check the [module settings](#module-settings): add tokens (e.g. Instagram) and re-create custom providers as
-   [custom oEmbed endpoints](#custom-oembed-endpoints) or [adapters](#hooks).
+4. Check the [module settings](#module-settings): add tokens (e.g. Instagram), re-create custom providers as
+   [custom oEmbed endpoints](#custom-oembed-endpoints) or [adapters](#hooks) and disabled providers as
+   [blocked domains](#allowed-domains).
 5. Replace hooks on removed methods (see below).
 
 Existing data keeps working until it is refreshed: the stored property names are the same as in 1.x.
@@ -59,6 +60,8 @@ Existing data keeps working until it is refreshed: the stored property names are
 - **PHP 8.2** is required.
 - **Essence is replaced by embed/embed.**
   - The module setting *Custom Providers* (Essence JSON) is removed, see [custom oEmbed endpoints](#custom-oembed-endpoints).
+    Disabling providers (`false`) is replaced by [allowed domains](#allowed-domains).
+  - Every URL returns data now, at least a link preview from OpenGraph/meta data (see [included providers](#included-providers)).
   - Hooks `getEssence()` and `validateEssenceResult()` are replaced by [`getEmbed()` and `validateResult()`](#hooks).
     `arrayMapKeys()` is removed; the mapping is done in the new hook `mapInfo()`.
   - `url` is the canonical URL of the provider (e.g. `https://` instead of `http://`).
@@ -107,11 +110,37 @@ Existing data keeps working until it is refreshed: the stored property names are
 | Twitch parent domain | Domain the Twitch player is embedded on (default: `$config->httpHost`). |
 | Custom oEmbed endpoints | JSON, see [below](#custom-oembed-endpoints). |
 | Additional oEmbed query parameters | JSON, added to every oEmbed request, e.g. `{"maxwidth": 800}`. |
+| Allowed URLs / Domains | All domains, only the listed domains, or all except the listed domains, see [below](#allowed-domains). |
 | Timeout | Request timeout in seconds (default `10`). |
 | User agent | Custom user agent (default: embed/embed). |
 | Allow private networks | Requests to loopback/private IP ranges are blocked by default (SSRF protection). Enable only for intranet or development hosts. |
 
 The tokens are stored in the module configuration (database table `modules`) like any other module setting.
+
+### Included providers
+
+Unlike Essence, embed/embed has no fixed provider list. For every URL it tries, in this order:
+
+1. an **adapter** for the domain with special handling (YouTube, Vimeo, X/Twitter, Instagram, Facebook, Twitch, Flickr, GitHub, Wikipedia, …),
+2. a [custom oEmbed endpoint](#custom-oembed-endpoints) or one of the ~390 **bundled oEmbed endpoints** (Spotify, SoundCloud, TikTok, Dailymotion, CodePen, Reddit, Bluesky, …),
+3. **oEmbed discovery**: the page links its endpoint itself (`<link rel="alternate" type="application/json+oembed">`, e.g. WordPress, Mastodon),
+4. **OpenGraph, Twitter cards and HTML meta data**: a link preview without embed code (`type` = `link`).
+
+So nearly every URL returns data. You only need to add providers that support none of these, or that need an
+access token (Facebook, Instagram). The module settings list all adapters and bundled endpoints of the installed
+embed/embed version (*Included providers*).
+
+### Allowed domains
+
+Restrict the URLs with the module setting *Allowed URLs*:
+
+- **All domains** (default)
+- **Only the listed domains**, e.g. `youtube.com` and `vimeo.com` for a video field
+- **All domains except the listed domains**
+
+One domain per line; subdomains are included (`youtube.com` also matches `www.youtube.com`). URLs of other domains
+are not fetched and saved without oembed data; the field shows an error. Existing entries are updated on the next
+save or refresh. For other rules, hook `FieldtypeOembed::isAllowedUrl()`.
 
 ### Custom oEmbed endpoints
 
@@ -254,6 +283,7 @@ Oembed properties support the operators `=`, `!=`, `<`, `>`, `<=` and `>=`.
 
 | Hook | Description |
 |---|---|
+| `FieldtypeOembed::isAllowedUrl(string $url)` | May the URL be fetched? Default: module setting *Allowed URLs*. |
 | `FieldtypeOembed::getEmbed()` | Returns the `Embed\Embed` instance; add adapters, detectors or HTTP headers. |
 | `FieldtypeOembed::validateResult(Extractor $info)` | Is the result usable? Default: HTTP status < 400 and an embed code, oEmbed data or OpenGraph/Twitter title. |
 | `FieldtypeOembed::mapInfo(Extractor $info)` | Maps the embed/embed result to the stored properties. |
@@ -354,9 +384,10 @@ Missing values are returned as `""`, `0` or `[]`.
 ### 2.0.0
 - embed/embed instead of Essence, PHP 8.2 required
 - No longer extends `FieldtypeURL`
-- New module settings (tokens, custom endpoints, query parameters, HTTP, refresh limit)
+- New module settings (tokens, custom endpoints, query parameters, allowed domains, HTTP, refresh limit), list of included providers
 - New properties `description`, `ratio`, `image`, `icon`, `favicon`, `keywords`, `publishedTime`, `language`, `license`
-- New hooks `getEmbed()`, `validateResult()`, `mapInfo()`
+- New hooks `getEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`
+- Fields changed to Oembed (e.g. from URL) are fetched by LazyCron
 - Admin listings show the linked title instead of the embed code
 
 ### 1.2.0

@@ -35,6 +35,10 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'customEndpoints' => '',
 			'oembedQueryParameters' => '',
 
+			// domains
+			'domainMode' => 'all',
+			'domains' => '',
+
 			// http
 			'timeout' => 10,
 			'userAgent' => '',
@@ -119,6 +123,41 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'columnWidth' => 50,
 		]);
 
+		// Domains
+		/** @var InputfieldFieldset $fieldset */
+		$fieldset = $inputfields->new('fieldset', 'fieldsetDomains', $this->_('Domains'));
+		$fieldset->add([
+			'type' => 'Radios',
+			'name' => 'domainMode',
+			'label' => $this->_('Allowed URLs'),
+			'options' => [
+				'all' => $this->_('All domains'),
+				'allow' => $this->_('Only the listed domains'),
+				'block' => $this->_('All domains except the listed domains'),
+			],
+			'columnWidth' => 34,
+		]);
+		$fieldset->add([
+			'type' => 'Textarea',
+			'name' => 'domains',
+			'label' => $this->_('Domains'),
+			'description' => $this->_('One domain per line, subdomains included (`youtube.com` also matches `www.youtube.com` and `m.youtube.com`). URLs of other domains are not fetched and saved without oembed data.'),
+			'notes' => $this->_('Existing entries are updated on the next save or refresh.'),
+			'rows' => 6,
+			'showIf' => 'domainMode!=all',
+			'columnWidth' => 66,
+		]);
+
+		// Known providers
+		$fieldset = $inputfields->new('fieldset', 'fieldsetKnownProviders', $this->_('Included providers'));
+		$fieldset->collapsed = Inputfield::collapsedYes;
+		$fieldset->add([
+			'type' => 'Markup',
+			'name' => 'knownProviders',
+			'label' => $this->_('How URLs are resolved'),
+			'value' => $this->renderKnownProviders(),
+		]);
+
 		// HTTP
 		/** @var InputfieldFieldset $fieldset */
 		$fieldset = $inputfields->new('fieldset', 'fieldsetHttp', $this->_('HTTP'));
@@ -155,5 +194,36 @@ class FieldtypeOembedConfig extends ModuleConfig
 		}
 
 		return $inputfields;
+	}
+
+	/**
+	 * List of the providers included in embed/embed
+	 * @return string
+	 */
+	protected function renderKnownProviders(): string {
+
+		/** @var FieldtypeOembed $fieldtype */
+		$fieldtype = $this->modules->get('FieldtypeOembed');
+		try {
+			$providers = $fieldtype->getKnownProviders();
+		} catch(\Throwable $exception) {
+			return '<p>' . $this->sanitizer->entities($exception->getMessage()) . '</p>';
+		}
+
+		$list = fn(array $domains) => '<p style="columns: 14em; font-size: .9em">' . implode('<br>', array_map([$this->sanitizer, 'entities'], $domains)) . '</p>';
+		$custom = array_keys(json_decode((string) $this->modules->getConfig('FieldtypeOembed', 'customEndpoints'), true) ?: []);
+
+		$out = '<p>' . $this->_('embed/embed does not need a provider list. For every URL it tries, in this order:') . '</p><ol>' .
+			'<li>' . $this->_('an adapter for the domain (special handling, see below)') . '</li>' .
+			'<li>' . $this->_('a custom oEmbed endpoint (setting above) or one of the bundled oEmbed endpoints (see below)') . '</li>' .
+			'<li>' . $this->_('oEmbed discovery: the page links its oEmbed endpoint itself (e.g. WordPress, Mastodon)') . '</li>' .
+			'<li>' . $this->_('OpenGraph, Twitter cards and HTML meta data: a link preview without embed code (type "link")') . '</li>' .
+			'</ol><p>' . $this->_('You only need to add providers that support none of these, or that need an access token (Facebook, Instagram). Use the setting "Domains" to restrict the allowed URLs.') . '</p>';
+
+		if(count($custom)) $out .= '<h3>' . $this->_('Custom oEmbed endpoints') . ' (' . count($custom) . ')</h3>' . $list($custom);
+		$out .= '<h3>' . $this->_('Adapters') . ' (' . count($providers['adapters']) . ')</h3>' . $list($providers['adapters']);
+		$out .= '<h3>' . $this->_('Bundled oEmbed endpoints') . ' (' . count($providers['oembed']) . ')</h3>' . $list($providers['oembed']);
+
+		return $out;
 	}
 }

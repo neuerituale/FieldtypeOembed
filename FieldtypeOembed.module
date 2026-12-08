@@ -24,6 +24,7 @@ use Throwable;
  * @method array sleepValue(Page $page, Field $field, $value)
  * @method Oembed formatValue(Page $page, Field $field, $value)
  * @method Embed getEmbed()
+ * @method bool isAllowedUrl(string $url)
  * @method bool validateResult(Extractor $info)
  * @method array mapInfo(Extractor $info)
  * @method array filterProps(array $out)
@@ -273,15 +274,19 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		if($value instanceof Oembed) $value = $value->get('empty') ? '' : (string) $value->get('url');
 		$value = (string) $value;
 
+		$allowed = !strlen($value) || $this->isAllowedUrl($value);
+
 		try {
-			$oembedData = $this->fetch($value);
+			$oembedData = $allowed ? $this->fetch($value) : [];
 		} catch(Throwable $exception) {
 			$oembedData = [];
 			$this->log->save(self::refreshLog, "Error fetching $value: " . $exception->getMessage());
 		}
 
+		if(!$allowed) $this->log->save(self::refreshLog, "Domain not allowed: $value");
+
 		// keep previous data if the fetch failed (e.g. provider temporarily unavailable) and the URL is unchanged
-		if(!count($oembedData) && strlen($value)) {
+		if(!count($oembedData) && strlen($value) && $allowed) {
 			$previous = $this->getOembedData($field, $value);
 			if(is_array($previous) && count($previous)) {
 				$oembedData = $previous;
@@ -363,7 +368,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	public function fetch($url): array {
 
 		$url = trim((string) $url);
-		if(!strlen($url)) return [];
+		if(!strlen($url) || !$this->isAllowedUrl($url)) return [];
 
 		$info = $this->getEmbed()->get($url);
 		if(!$this->validateResult($info)) return [];
@@ -488,6 +493,67 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		$this->embed = $embed;
 		return $this->embed;
+	}
+
+	/**
+	 * Is the URL allowed by the module settings "Domains"? (hookable)
+	 * Domains match exactly or as subdomain, e.g. `youtube.com` matches `www.youtube.com`.
+	 * @param string $url
+	 * @return bool
+	 */
+	public function ___isAllowedUrl(string $url): bool {
+		$mode = (string) $this->get('domainMode');
+		if($mode !== 'allow' && $mode !== 'block') return true;
+
+		$host = strtolower((string) parse_url($url, PHP_URL_HOST));
+		if(!strlen($host)) return false;
+
+		$listed = false;
+		foreach($this->getDomainList() as $domain) {
+			if($host === $domain || str_ends_with($host, ".$domain")) { $listed = true; break; }
+		}
+
+		return $mode === 'allow' ? $listed : !$listed;
+	}
+
+	/**
+	 * Domains of the module setting "Domains", normalized (lowercase, without scheme, path, `www.` and `*.`)
+	 * @return string[]
+	 */
+	public function getDomainList(): array {
+		$domains = [];
+		foreach(preg_split('/[\s,]+/', strtolower((string) $this->get('domains'))) as $domain) {
+			$domain = preg_replace('~^[a-z]+://~', '', $domain);
+			$domain = preg_replace('~[/?#:].*$~', '', $domain);
+			$domain = preg_replace('~^(\*\.|www\.|\.)+~', '', $domain);
+			if(strlen($domain)) $domains[$domain] = $domain;
+		}
+		return array_values($domains);
+	}
+
+	/**
+	 * Providers known to the installed embed/embed version
+	 * @return array{adapters: string[], oembed: string[]} Domains with an adapter and domains of the bundled oEmbed endpoints
+	 * @throws WireException
+	 */
+	public function getKnownProviders(): array {
+		$this->loadLibrary();
+
+		$adapters = (fn() => $this->adapters)->call(new \Embed\ExtractorFactory());
+		$adapters = array_keys($adapters);
+		sort($adapters);
+
+		$oembed = [];
+		$file = dirname((new \ReflectionClass(Embed::class))->getFileName()) . '/resources/oembed.php';
+		$endpoints = is_file($file) ? require($file) : [];
+		foreach(array_keys($endpoints) as $endpoint) {
+			$host = strtolower((string) parse_url($endpoint, PHP_URL_HOST));
+			$host = preg_replace('~^(www|api|embed|oembed|publish)\.~', '', $host);
+			if(strlen($host)) $oembed[$host] = $host;
+		}
+		sort($oembed);
+
+		return ['adapters' => $adapters, 'oembed' => array_values($oembed)];
 	}
 
 	/**
