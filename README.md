@@ -148,8 +148,9 @@ Use custom endpoints for providers that are not [included](#included-providers),
 included domain. You need the oEmbed endpoint of the provider (see its API documentation); it must return oEmbed JSON.
 
 **1. Check whether you need it.** Save a URL of the provider in an oembed field. If the preview shows an embed code
-(type `video`, `rich` or `photo`), the provider already works. If the page source contains
-`<link rel="alternate" type="application/json+oembed" href="…">`, oEmbed discovery finds the endpoint by itself.
+(type `video`, `rich` or `photo`), the provider already works. Custom endpoints are also **not needed** if the page
+source already contains `<link rel="alternate" type="application/json+oembed" href="…">` (e.g. WordPress, Mastodon):
+the endpoint is then found automatically. Check: view the page source and search for `json+oembed`.
 
 **2. Add the endpoint** in `Modules` > `Configure` > `FieldtypeOembed` > *Providers* > *Custom oEmbed endpoints*
 as JSON object: key = domain, value = endpoint.

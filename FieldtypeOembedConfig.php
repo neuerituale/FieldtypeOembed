@@ -115,7 +115,7 @@ class FieldtypeOembedConfig extends ModuleConfig
 				$this->_('**Endpoint without `:url`**: `url` and `format=json` are added as query parameters, e.g. `https://example.com/oembed`.') . "\n" .
 				$this->_('"Additional oEmbed query parameters" are added in both cases.') . ' ' .
 				$this->_('An adapter or bundled endpoint of the same domain is replaced (e.g. the special handling of YouTube). If the endpoint returns no data, OpenGraph/meta data of the page are used.') . "\n" .
-				$this->_('Not needed if the page links its endpoint itself (`<link rel="alternate" type="application/json+oembed">` in the page source).'),
+				$this->_('**Not needed** if the page source already contains `<link rel="alternate" type="application/json+oembed" href="…">` (e.g. WordPress, Mastodon): the endpoint is then found automatically. Check: view the page source and search for `json+oembed`.'),
 			'placeholder' => "{\n  \"example.com\": \"https://example.com/oembed?url=:url\",\n  \"videos.example.org\": \"https://api.example.org/oembed.json\"\n}",
 			'rows' => 5,
 		]);
