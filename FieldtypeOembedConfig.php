@@ -214,7 +214,9 @@ class FieldtypeOembedConfig extends ModuleConfig
 					? sprintf($this->_('is %s'), '<code>' . $this->sanitizer->entities($value) . '</code>')
 					: sprintf($this->_('is not set, the current host is used (now: %s). Set it to the production domain, the Twitch player only runs on this domain.'), '<code>' . $this->sanitizer->entities((string) $this->config->httpHost) . '</code>');
 			} else {
-				$text = $set ? $this->_('is set') : $this->_('is not set');
+				$text = $set
+					? $this->_('is set')
+					: $this->_('is not set');
 			}
 			$status[] = "$icon <code>$name</code> $text";
 		}

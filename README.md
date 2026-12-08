@@ -34,6 +34,10 @@ adds some processwire magic. It is inspired by Ryan's example module FieldtypeEv
    like. In our examples we named it simply "embed".
 5. Add the field to a template and edit a page using that template. Enter a (embed)-url in the field and save the page.
 
+## Translations
+A German translation is included (`languages/de.csv`). To install it: `Modules` > `Configure` > `FieldtypeOembed` >
+*Module Information* > *Languages* > *install translations*, then select the file for your German language.
+
 ## Install via composer
 1. Execute the following command in your website root directory.
    ```bash
@@ -431,6 +435,7 @@ Missing values are returned as `""`, `0` or `[]`.
 - New hooks `getEmbed()`, `validateResult()`, `mapInfo()`, `isAllowedUrl()`
 - Fields changed to Oembed (e.g. from URL) are fetched by LazyCron
 - Admin listings show the linked title instead of the embed code
+- German translation
 
 ### 1.2.0
 - Oembed fields work as custom fields of file/image fields ([#5](https://github.com/neuerituale/FieldtypeOembed/issues/5))
