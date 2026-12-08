@@ -34,6 +34,11 @@ adds some processwire magic. It is inspired by Ryan's example module FieldtypeEv
    like. In our examples we named it simply "embed".
 5. Add the field to a template and edit a page using that template. Enter a (embed)-url in the field and save the page.
 
+**Run `composer install` in the module directory again after every update** that was not done with Composer (e.g. via
+the modules directory or ProcessWireUpgrade): the update replaces the module directory including `vendor/`. Until then
+no oembed data can be fetched; existing data is kept and shown. Superusers see a warning on every admin page
+(incl. Modules > Refresh), and the field shows an error in the page editor.
+
 ## Translations
 A German translation is included (`languages/de.csv`). To install it: `Modules` > `Configure` > `FieldtypeOembed` >
 *Module Information* > *Languages* > *install translations*, then select the file for your German language.

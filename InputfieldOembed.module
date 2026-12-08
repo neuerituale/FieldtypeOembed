@@ -16,6 +16,7 @@ namespace ProcessWire;
 
 class InputfieldOembed extends InputfieldURL {
 
+
 	public static function getModuleInfo(): array {
 		return [
 			'title' => 'Oembed',
@@ -40,6 +41,10 @@ class InputfieldOembed extends InputfieldURL {
 
 		$this->config->styles->add($this->config->urls->InputfieldOembed . "InputfieldOembed.css");
 		$fieldtype = $this->get('hasField');
+
+		// embed/embed missing (e.g. after an update via the modules directory): new URLs can't be fetched
+		$libraryMissing = $fieldtype && $fieldtype->type instanceof FieldtypeOembed ? $fieldtype->type->getLibraryMissingMessage() : '';
+		if($libraryMissing) $this->error(str_replace('`', '"', $libraryMissing)); // code markup is not readable in field errors
 
 		if(
 			$fieldtype &&

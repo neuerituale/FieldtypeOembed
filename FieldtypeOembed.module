@@ -66,10 +66,24 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	}
 
 	public function install(): void {
-		if(
-			!class_exists('\Embed\Embed') &&
-			!file_exists(__DIR__ . '/vendor/autoload.php')
-		) $this->warning($this->installLibraryMsg, Notice::allowMarkdown);
+		if(!$this->isLibraryAvailable()) $this->warning($this->installLibraryMsg, Notice::allowMarkdown);
+	}
+
+	/**
+	 * Is embed/embed available (autoloaded globally or installed in the module's vendor directory)?
+	 * After installing or updating the module via the modules directory, `composer install` is needed in the module directory.
+	 * @return bool
+	 */
+	public function isLibraryAvailable(): bool {
+		return class_exists('\Embed\Embed') || file_exists(__DIR__ . '/vendor/autoload.php');
+	}
+
+	/**
+	 * Message if embed/embed is not available
+	 * @return string Empty string if the library is available
+	 */
+	public function getLibraryMissingMessage(): string {
+		return $this->isLibraryAvailable() ? '' : $this->installLibraryMsg;
 	}
 
 	public function __construct() {
@@ -87,6 +101,13 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		// a field changed to this type keeps its URLs: let LazyCron fetch the data
 		$this->addHookAfter('Fields::changedType', $this, 'hookFieldChangedType');
+
+		// embed/embed missing (e.g. after an update via the modules directory): warn superusers in the admin
+		if(!$this->isLibraryAvailable()) $this->addHookAfter('ProcessWire::ready', function() {
+			$page = $this->wire()->page;
+			if($this->config->ajax || !$page || $page->template->name !== 'admin' || !$this->user->isSuperuser()) return;
+			$this->warning($this->installLibraryMsg, Notice::allowMarkdown);
+		});
 	}
 
 	/**
@@ -117,6 +138,9 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 * @param int|string $toVersion
 	 */
 	public function ___upgrade($fromVersion, $toVersion) {
+
+		// module updated via the modules directory: vendor directory is missing until `composer install`
+		if(!$this->isLibraryAvailable()) $this->warning($this->installLibraryMsg, Notice::allowMarkdown);
 
 		$from = $this->modules->formatVersion($fromVersion);
 		if(version_compare($from, '2.0.0', '>=')) return;
@@ -643,7 +667,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 */
 	protected function loadLibrary(): void {
 		if(class_exists('\Embed\Embed')) return;
-		if(!file_exists(__DIR__ . '/vendor/autoload.php')) throw new WireException($this->installLibraryMsg);
+		if(!$this->isLibraryAvailable()) throw new WireException($this->installLibraryMsg);
 		require_once(/*NoCompile*/__DIR__ . '/vendor/autoload.php');
 	}
 
