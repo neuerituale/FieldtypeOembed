@@ -124,13 +124,13 @@ $config->FieldtypeOembed = [
 ];
 ```
 
-Omit what you don't need.
+Omit what you don't need. To keep them out of version control, read them from the environment, e.g.
+`'instagramToken' => getenv('OEMBED_INSTAGRAM_TOKEN')`. The module settings show which values are set (*Access tokens and Twitch parent domain*).
 
 **Twitch parent domain**: the Twitch player only runs on the domain given as `parent` in the player URL. It is
 written into the stored embed code when the data is fetched. Without the setting, the host of the current request
 (`$config->httpHost`) is used – a page saved on a staging domain then only plays there until the next refresh.
-Set it to the production domain. Without a parent domain, Twitch clips get no embed code. To keep them out of version control, read them from the environment, e.g.
-`'instagramToken' => getenv('OEMBED_INSTAGRAM_TOKEN')`. The module settings show which values are set (*Access tokens and Twitch parent domain*).
+Set it to the production domain. Without a parent domain, Twitch clips get no embed code.
 
 ### Included providers
 
