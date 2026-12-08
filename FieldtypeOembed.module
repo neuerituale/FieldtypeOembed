@@ -80,6 +80,31 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		if($hookName) $this->addHook('LazyCron::' . $hookName, function(HookEvent $event) {
 			$this->refreshOembedData($event, (int) $this->refreshMax);
 		});
+
+		// a field changed to this type keeps its URLs: let LazyCron fetch the data
+		$this->addHookAfter('Fields::changedType', $this, 'hookFieldChangedType');
+	}
+
+	/**
+	 * After a field was changed to FieldtypeOembed (e.g. from FieldtypeURL), mark its entries for refresh
+	 * @param HookEvent $event
+	 */
+	public function hookFieldChangedType(HookEvent $event): void {
+		/** @var Field $field */
+		[$field, $fromType, $toType] = $event->arguments();
+		if(!$toType instanceof FieldtypeOembed || $fromType instanceof FieldtypeOembed) return;
+		$count = $this->expireEntries($field);
+		if($count) $this->message(sprintf($this->_('%1$d entries of field %2$s are marked for fetching oembed data.'), $count, $field->name));
+	}
+
+	/**
+	 * Mark all entries with a URL as expired, so that refreshOembedData() fetches them again
+	 * @param Field $field
+	 * @return int Number of entries
+	 */
+	public function expireEntries(Field $field): int {
+		$table = $this->database->escapeTable($field->getTable());
+		return (int) $this->database->exec("UPDATE `$table` SET expires=NOW() WHERE data!=''");
 	}
 
 	/**
@@ -94,10 +119,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 
 		// let LazyCron refresh all entries (oldest first, limited by "Maximum pages per cron run")
 		$count = 0;
-		foreach($this->fields->findByType($this) as $field) {
-			$table = $this->database->escapeTable($field->getTable());
-			$count += (int) $this->database->exec("UPDATE `$table` SET expires=NOW() WHERE data!=''");
-		}
+		foreach($this->fields->findByType($this) as $field) $count += $this->expireEntries($field);
 		$this->message(sprintf($this->_('FieldtypeOembed 2.0: %d oembed entries are marked for refresh with embed/embed.'), $count));
 
 		// Essence custom providers are no longer supported
@@ -593,7 +615,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	public function refreshOembedData(?HookEvent $event = null, int $max = 0): void {
 		$counter = 0;
 		foreach(wire()->fields->findByType($this) as $field) {
-			$expiredPages = $this->pages->findMany("{$field->name}.expires<now, {$field->name}.expires>0, check_access=0, include=hidden, sort={$field->name}.expires");
+			$expiredPages = $this->pages->findMany("{$field->name}.expires<=now, {$field->name}.expires>0, check_access=0, include=hidden, sort={$field->name}.expires");
 			foreach($expiredPages as $expiredPage) {
 
 				// stop after $max refreshes (across all fields)
