@@ -39,14 +39,16 @@ class GraphQLFieldtypeOembed extends WireData implements Module {
 		if(self::$type instanceof ObjectType) return self::$type;
 
 		// property => GraphQL type; values are cast like in 1.x (missing values: '' / 0)
-		$string = fn($name) => ['type' => Type::string(), 'resolve' => fn($value) => (string) $value->get($name)];
-		$int = fn($name) => ['type' => Type::int(), 'resolve' => fn($value) => (int) $value->get($name)];
+		// without output formatting the field value is the URL string: treat it as empty
+		$get = fn($value, string $name) => $value instanceof Oembed ? $value->get($name) : null;
+		$string = fn($name) => ['type' => Type::string(), 'resolve' => fn($value) => (string) $get($value, $name)];
+		$int = fn($name) => ['type' => Type::int(), 'resolve' => fn($value) => (int) $get($value, $name)];
 
 		return self::$type = new ObjectType([
 			'name' => 'Oembed',
 			'fields' => [
 
-				'empty' => ['type' => Type::boolean(), 'resolve' => fn($value) => (bool) $value->empty],
+				'empty' => ['type' => Type::boolean(), 'resolve' => fn($value) => !$value instanceof Oembed || $value->empty],
 
 				// 1.x
 				'title' => $string('title'),
@@ -67,11 +69,11 @@ class GraphQLFieldtypeOembed extends WireData implements Module {
 				'version' => $string('version'),
 				'cacheAge' => $int('cacheAge'),
 				'description' => $string('description'),
-				'ratio' => ['type' => Type::float(), 'resolve' => fn($value) => (float) $value->get('ratio')],
+				'ratio' => ['type' => Type::float(), 'resolve' => fn($value) => (float) $get($value, 'ratio')],
 				'image' => $string('image'),
 				'icon' => $string('icon'),
 				'favicon' => $string('favicon'),
-				'keywords' => ['type' => Type::listOf(Type::string()), 'resolve' => fn($value) => array_values((array) $value->get('keywords'))],
+				'keywords' => ['type' => Type::listOf(Type::string()), 'resolve' => fn($value) => array_values((array) $get($value, 'keywords'))],
 				'publishedTime' => $string('publishedTime'),
 				'language' => $string('language'),
 				'license' => $string('license'),
