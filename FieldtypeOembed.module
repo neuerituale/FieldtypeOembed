@@ -689,7 +689,7 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		/** @var InputfieldInteger $f */
 		$f = $this->modules->get('InputfieldInteger');
 		$f->attr('name', 'cacheTime');
-		$f->label = $this->_('Cachetime');
+		$f->label = $this->_('Cache time');
 		$f->description = sprintf(
 			$this->_('The number of seconds an API response should be cached for. The default cache time is %1$s (%2$s days). %3$s means no cache (not recommended).'),
 			'`' . self::defaultCacheTime . '`',

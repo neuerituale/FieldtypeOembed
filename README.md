@@ -204,8 +204,12 @@ Notes:
 
 ### LazyCron
 
-Entries expire after the cache time of the field (field settings, default 100 days). LazyCron refreshes expired
-entries in the configured interval. To refresh manually (e.g. with your own cron job):
+Entries expire after the cache time of the field (`Fields` > `embed` > `Details` > *Cache time*, default 100 days).
+LazyCron refreshes expired entries in the interval of the module setting *Cron schedule*.
+
+LazyCron only runs when the site has visitors. To refresh manually instead, leave *Cron schedule* empty and call the
+refresh from a real cron job, e.g. with the module [ProcessCronJobs](https://processwire.com/modules/process-cron-jobs/)
+or your own script:
 
 ```php
 // refresh at most 50 expired pages (across all oembed fields), 0 = unlimited

@@ -56,18 +56,22 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'type' => 'Select',
 			'name' => 'cronSchedule',
 			'label' => $this->_('Cron schedule'),
-			'description' => $this->_('If selected, LazyCron refreshes the expired oembed data of all oembed fields.'),
+			'description' => $this->_('LazyCron refreshes the expired oembed data of all oembed fields in this interval. Leave empty to refresh manually instead, e.g. with a real cron job or the module ProcessCronJobs:'),
+			'notes' =>
+				"`\$modules->get('FieldtypeOembed')->refreshOembedData(null, 50);`\n" .
+				$this->_('When an entry expires is defined by the cache time of each field: Setup > Fields > (oembed field) > Details > Cache time.'),
 			'options' => $this->get('timeFuncs'),
-			'columnWidth' => 50,
+			'columnWidth' => 60,
 		]);
 		$fieldset->add([
 			'type' => 'Integer',
 			'name' => 'refreshMax',
 			'label' => $this->_('Maximum pages per cron run'),
-			'description' => $this->_('Expired entries are refreshed oldest first. `0` = unlimited.'),
+			'description' => $this->_('Expired entries are refreshed oldest first.'),
+			'notes' => $this->_('`0` is unlimited.'),
 			'size' => 0, // full width
 			'min' => 0,
-			'columnWidth' => 50,
+			'columnWidth' => 40,
 		]);
 
 		// Providers
