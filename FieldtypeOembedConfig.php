@@ -108,8 +108,15 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'type' => 'Textarea',
 			'name' => 'customEndpoints',
 			'label' => $this->_('Custom oEmbed endpoints (JSON)'),
-			'description' => $this->_('Domain (incl. subdomains) → oEmbed endpoint. `:url` is replaced by the URL, otherwise `url` and `format=json` are added as query parameters.'),
-			'notes' => '`{"example.com": "https://example.com/oembed?url=:url"}`',
+			'description' => $this->_('For providers that are not included (see "Included providers"), or to replace the handling of an included domain. Enter a JSON object: key = domain, value = oEmbed endpoint of the provider (from its API documentation, must return oEmbed JSON).'),
+			'notes' =>
+				$this->_('**Domain**: subdomains are included (`example.com` also matches `www.example.com` and `video.example.com`), scheme, `www.` and path are ignored. The most specific domain wins (`music.example.com` before `example.com`).') . "\n" .
+				$this->_('**Endpoint with `:url`**: the placeholder is replaced by the URL-encoded page URL, e.g. `https://example.com/oembed?url=:url`.') . "\n" .
+				$this->_('**Endpoint without `:url`**: `url` and `format=json` are added as query parameters, e.g. `https://example.com/oembed`.') . "\n" .
+				$this->_('"Additional oEmbed query parameters" are added in both cases.') . ' ' .
+				$this->_('An adapter or bundled endpoint of the same domain is replaced (e.g. the special handling of YouTube). If the endpoint returns no data, OpenGraph/meta data of the page are used.') . "\n" .
+				$this->_('Not needed if the page links its endpoint itself (`<link rel="alternate" type="application/json+oembed">` in the page source).'),
+			'placeholder' => "{\n  \"example.com\": \"https://example.com/oembed?url=:url\",\n  \"videos.example.org\": \"https://api.example.org/oembed.json\"\n}",
 			'rows' => 5,
 		]);
 		$fieldset->add([
@@ -210,7 +217,8 @@ class FieldtypeOembedConfig extends ModuleConfig
 		}
 
 		$list = fn(array $domains) => '<p style="columns: 14em; font-size: .9em">' . implode('<br>', array_map([$this->sanitizer, 'entities'], $domains)) . '</p>';
-		$custom = array_keys(json_decode((string) $this->modules->getConfig('FieldtypeOembed', 'customEndpoints'), true) ?: []);
+		$custom = array_keys($fieldtype->getCustomEndpoints());
+		sort($custom);
 
 		$out = '<p>' . $this->_('embed/embed does not need a provider list. For every URL it tries, in this order:') . '</p><ol>' .
 			'<li>' . $this->_('an adapter for the domain (special handling, see below)') . '</li>' .

@@ -480,13 +480,13 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 		if(count($queryParameters)) $settings['oembed:query_parameters'] = $queryParameters;
 
 		// custom oEmbed endpoints: domain => endpoint
-		$endpoints = array_filter($this->getJsonConfig('customEndpoints'), fn($endpoint, $domain) => is_string($domain) && is_string($endpoint) && strlen($endpoint), ARRAY_FILTER_USE_BOTH);
+		$endpoints = $this->getCustomEndpoints();
 		if(count($endpoints)) {
 			require_once(__DIR__ . '/CustomEndpoint.php');
 			$settings[CustomEndpointExtractor::settingName] = $endpoints;
-			foreach(array_keys($endpoints) as $domain) {
-				$embed->getExtractorFactory()->addAdapter(strtolower($domain), CustomEndpointExtractor::class);
-			}
+			// before the built-in adapters: they match subdomains too (adapter youtube.com would win over music.youtube.com)
+			$adapters = array_fill_keys(array_keys($endpoints), CustomEndpointExtractor::class);
+			(fn() => $this->adapters = $adapters + $this->adapters)->call($embed->getExtractorFactory());
 		}
 
 		$embed->setSettings($settings);
@@ -522,13 +522,37 @@ class FieldtypeOembed extends Fieldtype implements Module, ConfigurableModule {
 	 */
 	public function getDomainList(): array {
 		$domains = [];
-		foreach(preg_split('/[\s,]+/', strtolower((string) $this->get('domains'))) as $domain) {
-			$domain = preg_replace('~^[a-z]+://~', '', $domain);
-			$domain = preg_replace('~[/?#:].*$~', '', $domain);
-			$domain = preg_replace('~^(\*\.|www\.|\.)+~', '', $domain);
+		foreach(preg_split('/[\s,]+/', (string) $this->get('domains')) as $domain) {
+			$domain = $this->normalizeDomain($domain);
 			if(strlen($domain)) $domains[$domain] = $domain;
 		}
 		return array_values($domains);
+	}
+
+	/**
+	 * Custom oEmbed endpoints of the module settings: normalized domain => endpoint, longest domain first
+	 * @return array<string, string>
+	 */
+	public function getCustomEndpoints(): array {
+		$endpoints = [];
+		foreach($this->getJsonConfig('customEndpoints') as $domain => $endpoint) {
+			$domain = $this->normalizeDomain((string) $domain);
+			if(strlen($domain) && is_string($endpoint) && strlen(trim($endpoint))) $endpoints[$domain] = trim($endpoint);
+		}
+		uksort($endpoints, fn($a, $b) => strlen($b) <=> strlen($a));
+		return $endpoints;
+	}
+
+	/**
+	 * Domain without scheme, path, port, `www.` and `*.`, lowercase
+	 * @param string $domain e.g. `https://www.Example.com/path`
+	 * @return string e.g. `example.com`
+	 */
+	public function normalizeDomain(string $domain): string {
+		$domain = strtolower(trim($domain));
+		$domain = preg_replace('~^[a-z][a-z0-9+.-]*://~', '', $domain);
+		$domain = preg_replace('~[/?#:].*$~', '', $domain);
+		return (string) preg_replace('~^(\*\.|www\.|\.)+~', '', $domain);
 	}
 
 	/**

@@ -144,17 +144,41 @@ save or refresh. For other rules, hook `FieldtypeOembed::isAllowedUrl()`.
 
 ### Custom oEmbed endpoints
 
-Assign an oEmbed endpoint to a domain (subdomains included). `:url` is replaced by the (URL-encoded) page URL;
-without placeholder, `url` and `format=json` are added as query parameters.
+Use custom endpoints for providers that are not [included](#included-providers), or to replace the handling of an
+included domain. You need the oEmbed endpoint of the provider (see its API documentation); it must return oEmbed JSON.
+
+**1. Check whether you need it.** Save a URL of the provider in an oembed field. If the preview shows an embed code
+(type `video`, `rich` or `photo`), the provider already works. If the page source contains
+`<link rel="alternate" type="application/json+oembed" href="…">`, oEmbed discovery finds the endpoint by itself.
+
+**2. Add the endpoint** in `Modules` > `Configure` > `FieldtypeOembed` > *Providers* > *Custom oEmbed endpoints*
+as JSON object: key = domain, value = endpoint.
 
 ```json
 {
-   "gty.im": "https://embed.gettyimages.com/oembed?url=:url",
-   "example.com": "https://example.com/oembed"
+   "example.com": "https://example.com/oembed?url=:url",
+   "videos.example.org": "https://api.example.org/oembed.json"
 }
 ```
 
-Providers that need more than an endpoint can be added as embed/embed adapter, see [Hooks](#hooks).
+- **Domain**: subdomains are included (`example.com` also matches `www.example.com` and `video.example.com`).
+  Scheme, `www.` and path are ignored, so `https://www.example.com/` works as well. The most specific domain wins:
+  `music.example.com` is used before `example.com`.
+- **Endpoint with `:url`**: the placeholder is replaced by the URL-encoded page URL, other query parameters are kept.
+  `https://example.com/oembed?url=:url` → `https://example.com/oembed?url=https%3A%2F%2Fexample.com%2Fvideo%2F1`
+- **Endpoint without `:url`**: `url` and `format=json` are added.
+  `https://api.example.org/oembed.json` → `https://api.example.org/oembed.json?url=…&format=json`
+- *Additional oEmbed query parameters* (e.g. `{"maxwidth": 800}`) are added in both cases.
+
+**3. Save the page again** (or wait for the refresh) – existing entries keep their data until then.
+
+Notes:
+- A custom endpoint replaces the adapter or bundled endpoint of the same domain, e.g. the special handling of
+  YouTube or Vimeo (thumbnails, metadata).
+- If the endpoint returns no data, the OpenGraph/meta data of the page are used (type `link`).
+- The domain is still subject to [allowed domains](#allowed-domains).
+- Providers that need more than an endpoint (authentication, other formats) can be added as embed/embed adapter,
+  see [Hooks](#hooks).
 
 ### LazyCron
 
