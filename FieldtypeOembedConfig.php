@@ -111,7 +111,6 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'description' => $this->_('Domain (incl. subdomains) → oEmbed endpoint. `:url` is replaced by the URL, otherwise `url` and `format=json` are added as query parameters.'),
 			'notes' => '`{"example.com": "https://example.com/oembed?url=:url"}`',
 			'rows' => 5,
-			'columnWidth' => 50,
 		]);
 		$fieldset->add([
 			'type' => 'Textarea',
@@ -119,8 +118,8 @@ class FieldtypeOembedConfig extends ModuleConfig
 			'label' => $this->_('Additional oEmbed query parameters (JSON)'),
 			'description' => $this->_('Added to every oEmbed request.'),
 			'notes' => '`{"maxwidth": 800}`',
-			'rows' => 5,
-			'columnWidth' => 50,
+			'rows' => 3,
+			'collapsed' => Inputfield::collapsedBlank,
 		]);
 
 		// Domains
